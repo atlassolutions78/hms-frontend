@@ -1,0 +1,18 @@
+{
+  "auth.tagline": "HOSPITAL MANAGEMENT SYSTEM",
+  "auth.pitch": "Patients, care, diagnostics, pharmacy and billing, connected in one place.",
+  "auth.welcome": "Welcome back",
+  "auth.intro": "Sign in with your email address and password.",
+  "auth.email": "Email",
+  "auth.emailPlaceholder": "Enter your email address",
+  "auth.emailRequired": "Email is required",
+  "auth.password": "Password",
+  "auth.passwordPlaceholder": "Enter your password",
+  "auth.passwordTooShort": "Password must be at least 8 characters",
+  "auth.showPassword": "Show password",
+  "auth.hidePassword": "Hide password",
+  "auth.signIn": "Sign in",
+  "auth.invalidCredentials": "Invalid email or password.",
+  "auth.demo.title": "Demo accounts",
+  "auth.demo.hint": "Sample data only, kept in this browser. Pick a role to sign in."
+}

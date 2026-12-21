@@ -5,7 +5,6 @@ export type Patient = {
   middleName?: string
   lastName: string
   dateOfBirth?: string
-  estimatedAge?: number
   sex?: string
   phone?: string
   email?: string
@@ -13,8 +12,14 @@ export type Patient = {
   address?: string
   emergencyContact?: string
   emergencyContacts?: { phone: string; relationship: string }[] | null
-  unidentified: boolean
   createdAt: string
+  /** Soldiers registered from the military roster (mms): their id there,
+   *  and what the hospital keeps of their record. */
+  militaryId?: number
+  serviceNumber?: string
+  rank?: string
+  unit?: string
+  bloodGroup?: string
 }
 
 export class ApiError extends Error {
@@ -35,11 +40,25 @@ export class ApiError extends Error {
   }
 }
 
+/** Until the backend is wired in, requests go to the fake one in
+ *  src/lib/mock-api.ts. Set VITE_USE_MOCK_API=false to call /api instead. */
+export const USE_MOCK_API = import.meta.env.VITE_USE_MOCK_API !== "false"
+
 export async function api<T>(
   path: string,
   body?: object,
   method = "POST"
 ): Promise<T> {
+  if (USE_MOCK_API) {
+    const { mockApi, MockHttpError } = await import("@/lib/mock-api")
+    try {
+      return (await mockApi(path, body ? method : "GET", body)) as T
+    } catch (error) {
+      if (error instanceof MockHttpError)
+        throw new ApiError(error.status, error.body)
+      throw error
+    }
+  }
   const response = await fetch(
     `/api/${path}`,
     body

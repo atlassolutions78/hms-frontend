@@ -1,0 +1,18 @@
+{
+  "auth.tagline": "SYSTÈME DE GESTION HOSPITALIÈRE",
+  "auth.pitch": "Patients, soins, diagnostics, pharmacie et facturation, réunis au même endroit.",
+  "auth.welcome": "Bon retour",
+  "auth.intro": "Connectez-vous avec votre adresse e-mail et votre mot de passe.",
+  "auth.email": "E-mail",
+  "auth.emailPlaceholder": "Saisissez votre adresse e-mail",
+  "auth.emailRequired": "L'e-mail est obligatoire",
+  "auth.password": "Mot de passe",
+  "auth.passwordPlaceholder": "Saisissez votre mot de passe",
+  "auth.passwordTooShort": "Le mot de passe doit contenir au moins 8 caractères",
+  "auth.showPassword": "Afficher le mot de passe",
+  "auth.hidePassword": "Masquer le mot de passe",
+  "auth.signIn": "Se connecter",
+  "auth.invalidCredentials": "E-mail ou mot de passe incorrect.",
+  "auth.demo.title": "Comptes de démonstration",
+  "auth.demo.hint": "Données fictives, gardées dans ce navigateur. Choisissez un rôle pour vous connecter."
+}
