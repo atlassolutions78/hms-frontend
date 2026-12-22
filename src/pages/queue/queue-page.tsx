@@ -1,3 +1,4 @@
+import { InvestigationQueues } from "@/pages/queue/investigation-queues"
 import { useState } from "react"
 import { Link } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
@@ -35,7 +36,8 @@ import {
   useTodayQueue,
   type QueueEntry,
 } from "./queue"
-import { VitalsDialog } from "@/pages/care/vitals-dialog"
+import { useContext } from "react"
+import { AuthContext } from "@/lib/auth"
 import { QueueLane, useWait, type QueueActions } from "./queue-lane"
 
 /** "Friday 18 December", in the app's language. */
@@ -52,7 +54,7 @@ function longDay(language: string, date: Date) {
 const DONE_TOAST: Record<string, string> = {
   call: "queue.toast.called",
   start: "queue.toast.started",
-  done: "queue.toast.done",
+
   requeue: "queue.toast.requeued",
 }
 
@@ -76,7 +78,7 @@ export function QueuePage() {
   const [urgent, setUrgent] = useState<QueueEntry>()
   const [moving, setMoving] = useState<QueueEntry>()
   const [takingOff, setTakingOff] = useState<QueueEntry>()
-  const [vitalsFor, setVitalsFor] = useState<QueueEntry>()
+  const auth = useContext(AuthContext)
 
   const lanes = buildLanes(queue.data, doctors.data)
   const shown =
@@ -127,7 +129,7 @@ export function QueuePage() {
         : setUrgent(entry),
     onMove: setMoving,
     onTakeOff: setTakingOff,
-    onVitals: setVitalsFor,
+    canPrioritize: auth?.user.role !== "reception",
   }
 
   function checkIn(entry: IntakeEntry) {
@@ -187,6 +189,22 @@ export function QueuePage() {
 
       {queue.error && <ErrorNote>{errorText(queue.error)}</ErrorNote>}
 
+      <InvestigationQueues
+        entries={(queue.data ?? []).filter(
+          (e) => department === "ALL" || e.department === department
+        )}
+        busy={busy}
+        confirm={
+          auth?.user.role === "doctor"
+            ? undefined
+            : (e) =>
+                void post(
+                  "queue/" + e.id + "/confirm-return",
+                  {},
+                  t("flow.returned")
+                )
+        }
+      />
       <div className="flex flex-col gap-5 xl:flex-row xl:items-start">
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           <div
@@ -282,13 +300,6 @@ export function QueuePage() {
           open
           onOpenChange={(open) => !open && setWalkIn(undefined)}
           preset={department === "ALL" ? undefined : { department }}
-        />
-      )}
-
-      {vitalsFor && (
-        <VitalsDialog
-          entry={vitalsFor}
-          onClose={() => setVitalsFor(undefined)}
         />
       )}
 

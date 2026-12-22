@@ -24,6 +24,7 @@ export type Vitals = {
 export type Diagnosis = { code: string; label: string; main?: boolean }
 
 export type Prescription = {
+  outside?: boolean
   /** Set when picked from the pharmacy's list. */
   medicineId?: string
   medicine: string
@@ -37,6 +38,8 @@ export type Outcome = (typeof OUTCOMES)[number]
 
 /** The doctor's record of one visit. */
 export type Consultation = {
+  provisional?: string
+  followUpDays?: number
   complaint?: string
   history?: string
   examination?: string

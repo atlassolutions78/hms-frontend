@@ -193,7 +193,7 @@ function areaOf(action: string) {
 function pageArea(page: string) {
   const head = page.split("/")[1] ?? ""
   if (["patients", "appointments", "queue"].includes(head)) return "front"
-  if (["opd", "ipd"].includes(head)) return "care"
+  if (["opd", "ipd", "triage"].includes(head)) return "care"
   if (["laboratory", "radiology"].includes(head)) return "diag"
   if (["pharmacy", "inventory"].includes(head)) return "pharm"
   if (["billing", "reports"].includes(head)) return "finance"

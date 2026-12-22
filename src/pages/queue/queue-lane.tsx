@@ -2,14 +2,12 @@ import { Link } from "react-router"
 import {
   ArrowRightLeft,
   BellRing,
-  Check,
   Eye,
   MoreHorizontal,
   Siren,
   Stethoscope,
   Undo2,
   XCircle,
-  HeartPulse,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -23,6 +21,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { doctorName } from "@/lib/doctors"
 import { cn } from "@/lib/utils"
+import { needsTriage } from "@/pages/care/triage"
+import { EMERGENCY } from "@/pages/intake/departments"
 import { minutesSince, type Lane, type QueueEntry } from "./queue"
 
 /** What the desk can do to a ticket. */
@@ -33,7 +33,7 @@ export type QueueActions = {
   onUrgent: (entry: QueueEntry) => void
   onMove: (entry: QueueEntry) => void
   onTakeOff: (entry: QueueEntry) => void
-  onVitals: (entry: QueueEntry) => void
+  canPrioritize: boolean
 }
 
 /** "35 min" or "1 h 5 min". */
@@ -133,15 +133,17 @@ function ServingRow({
               })}
         </span>
       </div>
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={actions.busy}
-        onClick={() => actions.run(entry, called ? "start" : "done")}
-      >
-        {called ? <Stethoscope /> : <Check />}
-        {called ? t("queue.start") : t("queue.done")}
-      </Button>
+      {called && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={actions.busy}
+          onClick={() => actions.run(entry, "start")}
+        >
+          <Stethoscope />
+          {t("queue.start")}
+        </Button>
+      )}
       {called && (
         <TicketMenu entry={entry} actions={actions} dark>
           <DropdownMenuItem onClick={() => actions.run(entry, "call")}>
@@ -198,7 +200,16 @@ function WaitingRow({
             : `${entry.appointmentId ? t("queue.appointment") : t("queue.walkIn")} · ${how}`}
         </span>
       </div>
-      {position === 1 && (
+      <span className="text-xs font-medium text-primary">
+        {t(
+          needsTriage(entry)
+            ? entry.triageStarted
+              ? "triage.active"
+              : "triage.wait"
+            : "triage.ready"
+        )}
+      </span>
+      {!needsTriage(entry) && position === 1 && (
         <Button
           size="sm"
           disabled={actions.busy}
@@ -209,16 +220,18 @@ function WaitingRow({
         </Button>
       )}
       <TicketMenu entry={entry} actions={actions}>
-        {position > 1 && (
+        {!needsTriage(entry) && position > 1 && (
           <DropdownMenuItem onClick={() => actions.run(entry, "call")}>
             <BellRing className="mr-2 h-4 w-4" />
             {t("queue.callNow")}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem onClick={() => actions.onUrgent(entry)}>
-          <Siren className="mr-2 h-4 w-4" />
-          {urgent ? t("queue.notUrgent") : t("queue.markUrgent")}
-        </DropdownMenuItem>
+        {actions.canPrioritize && entry.department !== EMERGENCY && (
+          <DropdownMenuItem onClick={() => actions.onUrgent(entry)}>
+            <Siren className="mr-2 h-4 w-4" />
+            {urgent ? t("queue.notUrgent") : t("queue.markUrgent")}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onClick={() => actions.onMove(entry)}>
           <ArrowRightLeft className="mr-2 h-4 w-4" />
           {t("queue.changeDepartment")}
@@ -262,10 +275,6 @@ function TicketMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-48">
         {children}
-        <DropdownMenuItem onClick={() => actions.onVitals(entry)}>
-          <HeartPulse className="mr-2 h-4 w-4" />
-          {entry.vitals ? t("care.vitals.update") : t("care.vitals.record")}
-        </DropdownMenuItem>
         <DropdownMenuItem render={<Link to={`/patients/${entry.patientId}`} />}>
           <Eye className="mr-2 h-4 w-4" />
           {t("intake.viewPatient")}

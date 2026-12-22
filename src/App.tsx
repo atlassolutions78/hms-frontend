@@ -10,6 +10,7 @@ import SetPasswordPage from "@/pages/admin/set-password-page"
 import { UserPage } from "@/pages/admin/user-page"
 import { UsersPage } from "@/pages/admin/users-page"
 import { AdmissionsPage } from "@/pages/care/admissions-page"
+import { TriagePage } from "@/pages/care/triage-page"
 import { OpdPage } from "@/pages/care/opd-page"
 import { StayPage } from "@/pages/care/stay-page"
 import { WardSetupPage } from "@/pages/care/ward-setup-page"
@@ -48,6 +49,7 @@ const BUILT = [
   "/patients",
   "/appointments",
   "/queue",
+  "/triage",
   "/opd",
   "/ipd/admissions",
   "/ipd/wards",
@@ -132,6 +134,14 @@ export default function App() {
           <Route path="/patients/:id/edit" element={<EditRedirect />} />
           <Route path="/appointments" element={guarded(<AppointmentsPage />)} />
           <Route path="/queue" element={guarded(<QueuePage />)} />
+          <Route
+            path="/triage"
+            element={
+              <RequireRole roles={["admin", "nurse"]}>
+                <TriagePage />
+              </RequireRole>
+            }
+          />
           <Route path="/opd" element={careOnly(<OpdPage />)} />
           <Route path="/opd/visits/:id" element={careOnly(<VisitPage />)} />
           <Route

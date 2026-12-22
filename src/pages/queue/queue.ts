@@ -1,3 +1,4 @@
+import { needsTriage, type Assessment } from "@/pages/care/triage"
 import { useQuery } from "@tanstack/react-query"
 import { api } from "@/lib/hms-api"
 import { hoursOn, kigaliDate, type Doctor } from "@/lib/schedule"
@@ -7,10 +8,10 @@ import type { IntakeEntry } from "@/pages/intake/intake"
 
 /** waiting → called → with-doctor → done; cancelled when taken off. */
 export type QueueStatus =
-  "waiting" | "called" | "with-doctor" | "done" | "cancelled"
+  "waiting" | "called" | "investigations" | "with-doctor" | "done" | "cancelled"
 
 /** A row of GET /queue. */
-export type QueueEntry = {
+export type QueueEntry = Assessment & {
   id: string
   /** Counts from 1 each day in each department. */
   number: number
@@ -30,6 +31,10 @@ export type QueueEntry = {
   doctorName?: string
   room?: string
   calledAt?: string
+  investigationStage?: "awaiting" | "processing" | "ready"
+  pendingServices?: ("lab" | "imaging")[]
+  checkout?: "pharmacy" | "payment" | "complete" | "ward" | "referral"
+  returnedAt?: string
   startedAt?: string
   doneAt?: string
   bookedDoctorId?: number
@@ -41,6 +46,7 @@ export type QueueEntry = {
 /** Statuses of a patient still in the building. */
 export const ACTIVE_STATUSES: QueueStatus[] = [
   "waiting",
+  "investigations",
   "called",
   "with-doctor",
 ]
@@ -129,9 +135,9 @@ export function buildLanes(
             (e.status === "called" || e.status === "with-doctor")
         )
         .sort((a, b) => (b.calledAt ?? "").localeCompare(a.calledAt ?? "")),
-      waiting: active.filter(
-        (e) => e.department === department && e.status === "waiting"
-      ),
+      waiting: active
+        .filter((e) => e.department === department && e.status === "waiting")
+        .sort((a, b) => Number(needsTriage(a)) - Number(needsTriage(b))),
     }))
     .sort(
       (a, b) =>

@@ -29,6 +29,7 @@ export function OrderDialog({
   encounterId,
   admissionId,
   subtitle,
+  priority = false,
   onClose,
 }: {
   patientId: string
@@ -36,6 +37,7 @@ export function OrderDialog({
   admissionId?: string
   /** Who and where: "Cpl Olivier Habineza · HMS-000006 · Medical ward, bed 12". */
   subtitle: string
+  priority?: boolean
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -43,7 +45,7 @@ export function OrderDialog({
   const [kind, setKind] = useState<"lab" | "imaging">("lab")
   const [search, setSearch] = useState("")
   const [picked, setPicked] = useState<string[]>([])
-  const [urgent, setUrgent] = useState(false)
+  const [urgent, setUrgent] = useState(priority)
   const [note, setNote] = useState("")
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
@@ -93,7 +95,7 @@ export function OrderDialog({
         urgent,
         note,
       })
-      for (const key of ["orders", "worklist"])
+      for (const key of ["orders", "worklist", "visit", "queue", "dashboard"])
         void queryClient.invalidateQueries({ queryKey: [key] })
       toast.success(t("diag.order.sent", { what: sendLabel }))
       onClose()
@@ -230,6 +232,7 @@ export function OrderDialog({
               <button
                 key={String(u)}
                 type="button"
+                disabled={priority && !u}
                 aria-pressed={urgent === u}
                 onClick={() => setUrgent(u)}
                 className={cn(

@@ -11,7 +11,8 @@
  * real backend instead.
  */
 import type { Patient } from "@/lib/hms-api"
-import { departmentCode } from "@/pages/intake/departments"
+import { needsTriage, type Assessment } from "@/pages/care/triage"
+import { departmentCode, EMERGENCY } from "@/pages/intake/departments"
 import { rankLabel, type RosterPerson } from "@/lib/roster"
 import { ageOnDate } from "@/lib/patients"
 import {
@@ -47,6 +48,8 @@ import {
   type Schedule,
 } from "@/lib/schedule"
 import {
+  billView,
+  ensureBills,
   billingApi,
   billingSeed,
   emptyBilling,
@@ -84,7 +87,7 @@ type Appointment = {
   startsAt: string
   status: "scheduled" | "checked-in" | "cancelled" | "no-show"
 }
-type Encounter = {
+type Encounter = Assessment & {
   id: string
   /** Counts from 1 each day in each department: GM-014 is number 14. */
   number: number
@@ -100,6 +103,7 @@ type Encounter = {
   /** Set when called: who sees the patient, in which room. */
   doctorId?: number
   calledAt?: string
+  returnedAt?: string
   startedAt?: string
   doneAt?: string
   /** What the nurse measured while the patient waited. */
@@ -125,11 +129,14 @@ type Vitals = {
   note?: string
 }
 type Consultation = {
+  provisional?: string
+  followUpDays?: number
   complaint?: string
   history?: string
   examination?: string
   diagnoses: { code: string; label: string; main?: boolean }[]
   prescriptions: {
+    outside?: boolean
     /** Set when picked from the pharmacy's list. */
     medicineId?: string
     medicine: string
@@ -201,9 +208,15 @@ type StayNote = {
   role: string
   at: string
 }
-type QueueStatus = "waiting" | "called" | "with-doctor" | "done" | "cancelled"
+type QueueStatus =
+  "waiting" | "called" | "investigations" | "with-doctor" | "done" | "cancelled"
 /** Statuses of a patient still in the building. */
-const ACTIVE: QueueStatus[] = ["waiting", "called", "with-doctor"]
+const ACTIVE: QueueStatus[] = [
+  "investigations",
+  "waiting",
+  "called",
+  "with-doctor",
+]
 /** A ward as the administrator sets it up. */
 type WardRecord = {
   id: string
@@ -273,6 +286,7 @@ type TestOrder = {
   reportedBy?: string
   corrections?: { text: string; by: string; at: string }[]
   /** When the doctor first opened the result. */
+  reviewedAt?: string
   seenAt?: string
 }
 /** One batch of a medicine on the shelf, used earliest expiry first. */
@@ -2584,10 +2598,48 @@ function ticketOf(department: string, number: number) {
   return `${departmentCode(department)}-${String(number).padStart(3, "0")}`
 }
 
+function investigations(db: Db, e: Encounter) {
+  const orders = db.orders.filter((o) => o.encounterId === e.id)
+  const pending = orders.filter((o) => !DONE_STATUSES.includes(o.status))
+  return {
+    investigationStage: !orders.length
+      ? undefined
+      : !pending.length
+        ? "ready"
+        : orders.some((o) => o.status !== "ordered")
+          ? "processing"
+          : "awaiting",
+    pendingServices: [...new Set(pending.map((o) => o.kind))],
+  }
+}
+
+function checkout(db: Db, e: Encounter) {
+  if (e.consultation?.outcome === "refer") return "referral"
+  const bill = db.bills.find((b) => b.encounterId === e.id)
+  if (!bill) return
+  const view = billView(db, billingCtx(db), bill)
+  if (view.closedAt) return view.status === "paid" ? "complete" : "payment"
+  return view.pharmacyStatus === "waiting" || view.pharmacyStatus === "ready"
+    ? "pharmacy"
+    : "ward"
+}
+
+function requireClinician(db: Db, entry: Encounter) {
+  const staff = signedIn(db, ["doctor", "administrator"])
+  if (
+    staff.role === "doctor" &&
+    entry.doctorId !== undefined &&
+    entry.doctorId !== staff.doctorId
+  )
+    fail(403, "Return this consultation to the assigned doctor.")
+  return staff
+}
+
 function encounterView(db: Db, e: Encounter) {
   const p = findPatient(db, e.patientId)
   return {
     ...e,
+    ...(e.status === "investigations" ? investigations(db, e) : {}),
     patientName: name(p),
     patientNumber: p.number,
     doctorName: doctorName(e.doctorId),
@@ -2638,7 +2690,7 @@ function enqueue(
     appointmentId,
     arrivedAt: new Date().toISOString(),
     status: "waiting",
-    priority: urgentReason ? "urgent" : "normal",
+    priority: department === EMERGENCY || urgentReason ? "urgent" : "normal",
     urgentReason,
   }
   db.encounters.push(entry)
@@ -3015,6 +3067,14 @@ function medicineView(db: Db, m: Medicine) {
         ? db.rxs.filter(
             (rx) =>
               rx.sentAt >= since && rx.lines.some((l) => l.medicineId === m.id)
+          ).length +
+          db.encounters.filter(
+            (e) =>
+              e.doneAt &&
+              e.doneAt >= since &&
+              e.consultation?.prescriptions.some(
+                (l) => l.outside && l.medicineId === m.id
+              )
           ).length
         : 0,
   }
@@ -3407,7 +3467,8 @@ function doctorDashboard(db: Db, doctorId: number) {
     .filter((e) => {
       if (e.status === "called" || e.status === "with-doctor")
         return e.doctorId === doctorId
-      if (e.status !== "waiting") return false
+      if (e.status !== "waiting" || needsTriage(e)) return false
+      if (e.department === EMERGENCY) return true
       const bookedWith = booked(e)?.doctorId
       return bookedWith === undefined
         ? !!schedule?.departments.includes(e.department)
@@ -3908,6 +3969,7 @@ async function handle(path: string, method: string, body?: unknown) {
       const department = params.get("department")
       const today = kigaliDate(new Date())
       const allToday = params.get("scope") === "today"
+      if (allToday) ensureBills(db, billingCtx(db))
       return db.encounters
         .filter(
           (e) =>
@@ -3921,8 +3983,11 @@ async function handle(path: string, method: string, body?: unknown) {
             a.arrivedAt.localeCompare(b.arrivedAt) ||
             a.number - b.number
         )
-        .slice(0, 200)
-        .map((e) => encounterView(db, e))
+        .map((e) => ({
+          ...encounterView(db, e),
+          checkout:
+            allToday && e.status === "done" ? checkout(db, e) : undefined,
+        }))
     }
     if (!id && method === "POST") {
       const { patientId, department, urgentReason } = input as {
@@ -3930,6 +3995,8 @@ async function handle(path: string, method: string, body?: unknown) {
         department: string
         urgentReason?: string
       }
+      if (urgentReason?.trim())
+        signedIn(db, ["nurse", "doctor", "administrator"])
       findPatient(db, patientId)
       return done(
         encounterView(
@@ -3947,10 +4014,20 @@ async function handle(path: string, method: string, body?: unknown) {
     }
     const now = new Date().toISOString()
     switch (parts[2]) {
+      case "begin-triage":
+        signedIn(db, ["nurse", "administrator"])
+        if (!needsTriage(entry)) fail(409, "Refresh the triage queue.")
+        entry.triageStarted = true
+        return done(encounterView(db, entry))
       case "call":
+        if (needsTriage(entry))
+          fail(409, "Complete triage before calling this patient.")
         expect("waiting", "called")
         if (entry.status === "waiting") {
-          entry.doctorId = input.doctorId ?? doctorToCall(db, entry.department)
+          entry.doctorId =
+            input.doctorId ??
+            entry.doctorId ??
+            doctorToCall(db, entry.department)
           if (entry.doctorId === undefined) delete entry.doctorId
         }
         entry.status = "called"
@@ -3961,11 +4038,29 @@ async function handle(path: string, method: string, body?: unknown) {
         entry.status = "with-doctor"
         entry.startedAt = now
         return done(undefined)
+      case "confirm-return":
+        signedIn(db, ["administrator", "nurse", "receptionist"])
+        expect("investigations")
+        if (investigations(db, entry).investigationStage !== "ready")
+          fail(409, "Results are pending.")
+        entry.returnedAt = now
+        return done(encounterView(db, entry))
+      case "resume":
+        requireClinician(db, entry)
+        expect("investigations")
+        if (
+          !entry.returnedAt ||
+          investigations(db, entry).investigationStage !== "ready"
+        )
+          fail(
+            409,
+            "Wait for results and confirmation of the patient's return."
+          )
+        entry.status = "with-doctor"
+        entry.startedAt = now
+        return done(encounterView(db, entry))
       case "done":
-        expect("with-doctor")
-        entry.status = "done"
-        entry.doneAt = now
-        return done(undefined)
+        return fail(409, "Finish the consultation from the doctor's record.")
       case "requeue":
         // Called but didn't come: back on the list, keeping their place.
         expect("called")
@@ -3974,6 +4069,9 @@ async function handle(path: string, method: string, body?: unknown) {
         delete entry.calledAt
         return done(undefined)
       case "priority": {
+        signedIn(db, ["nurse", "administrator", "doctor"])
+        if (entry.department === EMERGENCY)
+          fail(409, "Emergency tickets stay urgent.")
         expect("waiting")
         const reason = String(input.urgentReason ?? "").trim()
         entry.priority = reason ? "urgent" : "normal"
@@ -3986,6 +4084,10 @@ async function handle(path: string, method: string, body?: unknown) {
         const department = String(input.department ?? "")
         if (!department) fail(400, "Pick a department.")
         if (department !== entry.department) {
+          delete entry.triageStarted
+          if (department === EMERGENCY) entry.priority = "urgent"
+          else if (entry.department === EMERGENCY && !entry.urgentReason)
+            entry.priority = "normal"
           entry.department = department
           entry.number = nextNumber(db, department)
           entry.ticket = ticketOf(department, entry.number)
@@ -3997,9 +4099,21 @@ async function handle(path: string, method: string, body?: unknown) {
         entry.status = "cancelled"
         delete entry.doctorId
         return done(undefined)
+      case "complete-triage":
       case "vitals": {
         expect(...ACTIVE)
-        const staff = signedIn(db)
+        const completing = parts[2] === "complete-triage"
+        const staff = signedIn(
+          db,
+          completing
+            ? ["nurse", "administrator"]
+            : ["nurse", "administrator", "doctor"]
+        )
+        if (
+          completing !== needsTriage(entry) ||
+          (completing && !entry.triageStarted)
+        )
+          fail(409, "Refresh the queue and check the triage status.")
         const { urgentReason, ...values } = input as Vitals & {
           urgentReason?: string
         }
@@ -4012,6 +4126,22 @@ async function handle(path: string, method: string, body?: unknown) {
           entry.priority = "urgent"
           entry.urgentReason = urgentReason.trim()
         }
+        if (completing) {
+          const complaint = String(input.complaint ?? "").trim()
+          if (
+            !complaint ||
+            !Object.values(entry.vitals).some((v) => typeof v === "number")
+          )
+            fail(400, "Enter a complaint and a reading.")
+          entry.priority = urgentReason?.trim() ? "urgent" : "normal"
+          if (entry.priority === "normal") delete entry.urgentReason
+          entry.triage = {
+            complaint,
+            readings: entry.vitals,
+            priority: entry.priority,
+          }
+          delete entry.triageStarted
+        }
         return done(encounterView(db, entry))
       }
     }
@@ -4023,6 +4153,7 @@ async function handle(path: string, method: string, body?: unknown) {
     const entry =
       db.encounters.find((e) => e.id === parts[1]) ??
       fail(404, "This visit doesn't exist.")
+    if (needsTriage(entry)) fail(409, "Complete triage first.")
     const patient = findPatient(db, entry.patientId)
     if (!parts[2] && method === "GET")
       return {
@@ -4046,8 +4177,9 @@ async function handle(path: string, method: string, body?: unknown) {
           .map((e) => encounterView(db, e)),
       }
     if (!parts[2] && method === "PATCH") {
-      if (entry.status === "done")
-        fail(409, "This visit is finished and can't be changed.")
+      requireClinician(db, entry)
+      if (!["with-doctor", "investigations"].includes(entry.status))
+        fail(409, "Open an active consultation to make changes.")
       const draft = input as Partial<Consultation>
       entry.consultation = {
         diagnoses: [],
@@ -4058,7 +4190,16 @@ async function handle(path: string, method: string, body?: unknown) {
       return done(encounterView(db, entry))
     }
     if (parts[2] === "finish") {
-      if (entry.status !== "with-doctor" && entry.status !== "called")
+      requireClinician(db, entry)
+      if (
+        db.orders.some(
+          (o) =>
+            o.encounterId === entry.id &&
+            (!DONE_STATUSES.includes(o.status) || !o.reviewedAt)
+        )
+      )
+        fail(409, "Complete and review every investigation first.")
+      if (entry.status !== "with-doctor")
         fail(409, "Only a visit in progress can be finished.")
       const c: Consultation = {
         diagnoses: [],
@@ -4105,7 +4246,13 @@ async function handle(path: string, method: string, body?: unknown) {
       entry.doneAt = new Date().toISOString()
       // Medicines go to the pharmacy; for a patient staying in, to the ward
       // chart instead, which the pharmacy supplies once they have a bed.
-      if (c.outcome !== "admit")
+      if (c.outcome !== "admit") {
+        // Keep the original prescription, including the items bought elsewhere.
+        // Handwritten lines have no catalogue ID and must not be fuzzy-matched.
+        for (const line of c.prescriptions)
+          line.outside = !line.medicineId || stockOf(db, line.medicineId) === 0
+        const internal = c.prescriptions.filter((line) => !line.outside)
+        result.outsideOnly = c.prescriptions.length > 0 && !internal.length
         sendToPharmacy(
           db,
           {
@@ -4114,8 +4261,9 @@ async function handle(path: string, method: string, body?: unknown) {
             encounterId: entry.id,
             doctorName: doctorName(entry.doctorId) ?? signedIn(db).name,
           },
-          c.prescriptions
+          internal
         )
+      }
       if (c.outcome === "refer") {
         const next = enqueue(db, entry.patientId, c.referTo!)
         next.referredFrom = entry.department
@@ -4217,9 +4365,10 @@ async function handle(path: string, method: string, body?: unknown) {
   if (route === "orders" && method === "POST") {
     const staff = signedIn(db, ["administrator", "doctor"])
     const patient = findPatient(db, String(input.patientId))
-    const encounterId = input.encounterId
-      ? String(input.encounterId)
-      : undefined
+    const encounterId =
+      !input.admissionId && input.encounterId
+        ? String(input.encounterId)
+        : undefined
     const admissionId = input.admissionId
       ? String(input.admissionId)
       : undefined
@@ -4240,6 +4389,15 @@ async function handle(path: string, method: string, body?: unknown) {
       )
     )
       fail(409, "This stay is closed.")
+    const visit =
+      encounterId && !admissionId
+        ? db.encounters.find((e) => e.id === encounterId)
+        : undefined
+    if (visit) {
+      requireClinician(db, visit)
+      if (!["with-doctor", "investigations"].includes(visit.status))
+        fail(409, "Order tests from an active consultation.")
+    }
     const tests: string[] = Array.isArray(input.tests)
       ? input.tests.map(String)
       : []
@@ -4250,7 +4408,10 @@ async function handle(path: string, method: string, body?: unknown) {
       patientId: patient.id,
       encounterId,
       admissionId,
-      urgent: Boolean(input.urgent),
+      urgent:
+        Boolean(input.urgent) ||
+        visit?.priority === "urgent" ||
+        visit?.department === EMERGENCY,
       note: String(input.note ?? "").trim() || undefined,
       orderedBy: staff.doctorId,
       orderedByName: doctorName(staff.doctorId) ?? staff.name,
@@ -4261,6 +4422,11 @@ async function handle(path: string, method: string, body?: unknown) {
     if (lab.length) made.push({ ...base, id: newId(), kind: "lab", tests: lab })
     for (const exam of imaging)
       made.push({ ...base, id: newId(), kind: "imaging", tests: [exam] })
+    if (visit) {
+      visit.status = "investigations"
+      visit.doctorId ??= staff.doctorId
+      delete visit.returnedAt
+    }
     db.orders.push(...made)
     return done(made.map((o) => orderView(db, o)))
   }
@@ -4282,6 +4448,18 @@ async function handle(path: string, method: string, body?: unknown) {
       )
       .sort((a, b) => b.orderedAt.localeCompare(a.orderedAt))
       .map((o) => orderView(db, o))
+  }
+  if (parts[0] === "orders" && parts[2] === "review" && method === "POST") {
+    const order =
+      db.orders.find((o) => o.id === parts[1]) ?? fail(404, "Order not found.")
+    const visit =
+      db.encounters.find((e) => e.id === order.encounterId) ??
+      fail(404, "Visit not found.")
+    requireClinician(db, visit)
+    if (!DONE_STATUSES.includes(order.status) || visit.status === "done")
+      fail(409, "Result unavailable for review.")
+    order.reviewedAt = order.seenAt = new Date().toISOString()
+    return done(orderView(db, order))
   }
   if (parts[0] === "orders" && parts[2] === "seen" && method === "POST") {
     const staff = signedIn(db, ["administrator", "doctor", "nurse"])
@@ -4339,6 +4517,11 @@ async function handle(path: string, method: string, body?: unknown) {
           (o) =>
             !DONE_STATUSES.includes(o.status) ||
             kigaliDay(o.checkedAt ?? o.reportedAt ?? "") === today
+        )
+        .sort(
+          (a, b) =>
+            Number(b.urgent) - Number(a.urgent) ||
+            a.orderedAt.localeCompare(b.orderedAt)
         )
         .map((o) => orderView(db, o))
     const o =
@@ -4434,6 +4617,7 @@ async function handle(path: string, method: string, body?: unknown) {
         ;(order.corrections ??= []).push({ text, by: staff.name, at: now })
         // The doctor sees it again as new.
         order.seenAt = undefined
+        order.reviewedAt = undefined
         return done(orderView(db, order))
       }
     }

@@ -1,3 +1,4 @@
+import { useTodayQueue } from "@/pages/queue/queue"
 import { useContext } from "react"
 import { Link } from "react-router"
 import { Stethoscope } from "lucide-react"
@@ -20,7 +21,13 @@ import { Card, CardLink, Figure, Greeting } from "./parts"
 export function DoctorView({ data }: { data: DoctorDashboard }) {
   const { t } = useTranslation()
   const auth = useContext(AuthContext)
+  const queue = useTodayQueue()
   if (!auth) return null
+  const paused =
+    queue.data?.filter(
+      (e) => e.doctorId === auth.user.doctorId && e.status === "investigations"
+    ) ?? []
+  const ready = paused.filter((e) => e.investigationStage === "ready").length
   const can = (url: string) => canOpen(auth, url)
   const unread = data.results.filter(
     (r) => r.isNew && (r.abnormal > 0 || r.critical)
@@ -100,6 +107,20 @@ export function DoctorView({ data }: { data: DoctorDashboard }) {
         />
       </section>
 
+      {paused.length > 0 && can("/opd") && (
+        <Link
+          to="/opd"
+          className="flex flex-wrap gap-4 rounded-xl border bg-card p-4 text-sm font-medium hover:bg-muted"
+        >
+          <span className="text-primary">
+            {t("flow.ready")} · {ready}
+          </span>
+          <span>
+            {t("flow.waiting")} · {paused.length - ready}
+          </span>
+          <span className="ml-auto">{t("dash.doc.openOpd")} →</span>
+        </Link>
+      )}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card
           title={t("dash.doc.waitingForYou")}

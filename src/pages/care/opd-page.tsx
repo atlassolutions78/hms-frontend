@@ -1,3 +1,5 @@
+import { EMERGENCY } from "@/pages/intake/departments"
+import { InvestigationQueues } from "@/pages/queue/investigation-queues"
 import { useContext, useState } from "react"
 import { Link, useNavigate } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
@@ -21,6 +23,7 @@ import {
   useTodayQueue,
   type QueueEntry,
 } from "@/pages/queue/queue"
+import { needsTriage } from "./triage"
 import { useWait } from "@/pages/queue/queue-lane"
 import { VitalsChips } from "./care-parts"
 import { VitalsDialog } from "./vitals-dialog"
@@ -62,7 +65,8 @@ export function OpdPage() {
   const waiting = entries.filter(
     (e) =>
       e.status === "waiting" &&
-      departments.includes(e.department) &&
+      !needsTriage(e) &&
+      (departments.includes(e.department) || e.department === EMERGENCY) &&
       (scope === "all" ||
         e.bookedDoctorId === undefined ||
         e.bookedDoctorId === doctorId)
@@ -78,6 +82,7 @@ export function OpdPage() {
     setBusy(true)
     try {
       await api(path, { doctorId })
+      await queryClient.invalidateQueries({ queryKey: ["visit"] })
       void queryClient.invalidateQueries({ queryKey: ["queue"] })
       toast.success(success)
       then?.()
@@ -181,6 +186,19 @@ export function OpdPage() {
             </Card>
           )}
 
+          <InvestigationQueues
+            entries={entries.filter(
+              (e) =>
+                e.doctorId === doctorId ||
+                (!e.doctorId && auth?.user.role === "admin")
+            )}
+            busy={busy || auth?.user.role === "nurse"}
+            resume={(entry) =>
+              void run("queue/" + entry.id + "/resume", t("flow.resumed"), () =>
+                navigate("/opd/visits/" + entry.id)
+              )
+            }
+          />
           <Card className="gap-1 p-5">
             <div className="mb-1 flex items-center justify-between gap-2">
               <h3 className="font-semibold">{t("care.opd.upNext")}</h3>
@@ -394,7 +412,7 @@ function WithMeCard({
           {[
             entry.department,
             entry.priority === "urgent" && entry.urgentReason,
-            entry.consultation?.complaint,
+            entry.consultation?.complaint || entry.triage?.complaint,
           ]
             .filter(Boolean)
             .join(" · ")}

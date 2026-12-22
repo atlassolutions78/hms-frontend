@@ -79,3 +79,9 @@ export function departmentCode(name: string) {
       "Q")
   )
 }
+
+// Demo routing defaults. The emergency team receives its tickets immediately.
+export const EMERGENCY = "Emergency Department"
+const directDepartments = new Set([EMERGENCY, "Physiotherapy & Rehabilitation"])
+export const requiresTriage = (department: string) =>
+  !directDepartments.has(department)

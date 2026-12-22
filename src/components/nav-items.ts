@@ -1,4 +1,5 @@
 import {
+  HeartPulse,
   BedDouble,
   Building2,
   CalendarClock,
@@ -61,6 +62,12 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     label: "nav.section.care",
     items: [
+      {
+        title: "nav.triage",
+        url: "/triage",
+        icon: HeartPulse,
+        roles: ["admin", "nurse"],
+      },
       {
         title: "nav.opd",
         url: "/opd",

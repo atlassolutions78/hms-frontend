@@ -3,6 +3,7 @@ import { ArrowRight, Maximize } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { BrandMark } from "@/components/brand-mark"
 import { useDoctors } from "@/lib/doctors"
+import { needsTriage } from "@/pages/care/triage"
 import { buildLanes, timeLabel, useTodayQueue } from "./queue"
 
 /** "Friday 18 December", in the app's language. */
@@ -40,9 +41,10 @@ export function QueueDisplayPage() {
     document.title = t("queue.display.title")
   }, [t])
 
-  const lanes = buildLanes(queue.data, doctors.data).filter(
-    (lane) => lane.serving.length || lane.waiting.length
-  )
+  const lanes = buildLanes(
+    queue.data?.filter((entry) => !needsTriage(entry)),
+    doctors.data
+  ).filter((lane) => lane.serving.length || lane.waiting.length)
   const calling = (queue.data ?? [])
     .filter((e) => e.status === "called")
     .sort((a, b) => (b.calledAt ?? "").localeCompare(a.calledAt ?? ""))[0]

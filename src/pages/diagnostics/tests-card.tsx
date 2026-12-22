@@ -5,7 +5,8 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { AuthContext } from "@/lib/auth"
-import { api } from "@/lib/hms-api"
+import { toast } from "sonner"
+import { api, errorText } from "@/lib/hms-api"
 import { fieldShown, flagOf, labTest, type ResultField } from "@/lib/tests"
 import { cn } from "@/lib/utils"
 import {
@@ -29,12 +30,14 @@ export function TestsCard({
   encounterId,
   admissionId,
   subtitle,
+  priority,
   canOrder,
 }: {
   patientId: string
   encounterId?: string
   admissionId?: string
   subtitle: string
+  priority?: boolean
   canOrder: boolean
 }) {
   const { t } = useTranslation()
@@ -52,6 +55,18 @@ export function TestsCard({
   const trends = trendsOf(list)
   const shown = open ?? list.find((o) => o.isNew)?.id
 
+  const [reviewing, setReviewing] = useState(false)
+  async function review(id: string) {
+    setReviewing(true)
+    try {
+      await api("orders/" + id + "/review", {})
+      await queryClient.invalidateQueries({ queryKey: ["orders"] })
+    } catch (e) {
+      toast.error(errorText(e))
+    } finally {
+      setReviewing(false)
+    }
+  }
   const isDoctor = auth?.user?.role === "doctor"
 
   // A result counts as opened once it is shown, whether the doctor
@@ -75,7 +90,7 @@ export function TestsCard({
     <Card className="gap-0 p-5">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 font-semibold">
-          {t("diag.card.title")}
+          {t(admissionId ? "diag.card.title" : "flow.tests")}
           {fresh > 0 && (
             <span className="rounded-full bg-brand-gold px-2 py-0.5 text-[11px] font-semibold text-brand-900">
               {t("diag.card.new", { count: fresh })}
@@ -90,19 +105,41 @@ export function TestsCard({
         )}
       </div>
 
-      {!list.length && (
+      {orders.error && <p role="alert">{errorText(orders.error)}</p>}
+      {!admissionId && list.some((o) => !o.done) && (
+        <p className="mb-3 text-sm text-muted-foreground">{t("flow.sent")}</p>
+      )}
+      {!orders.error && !list.length && (
         <p className="border-t py-3 text-sm text-muted-foreground">
           {t(orders.isPending ? "diag.loading" : "diag.card.none")}
         </p>
       )}
 
       {list.map((o) => (
-        <OrderItem
-          key={o.id}
-          order={o}
-          open={shown === o.id}
-          onToggle={() => toggle(o)}
-        />
+        <div key={o.id}>
+          <OrderItem
+            order={o}
+            open={shown === o.id}
+            onToggle={() => toggle(o)}
+          />
+          {!admissionId &&
+            o.done &&
+            (o.reviewedAt ? (
+              <p className="pb-3 text-sm text-primary">{t("flow.reviewed")}</p>
+            ) : (
+              canOrder &&
+              shown === o.id && (
+                <Button
+                  className="mb-3"
+                  size="sm"
+                  disabled={reviewing}
+                  onClick={() => void review(o.id)}
+                >
+                  {t("flow.review")}
+                </Button>
+              )
+            ))}
+        </div>
       ))}
 
       {trends.map((trend) => (
@@ -121,6 +158,7 @@ export function TestsCard({
 
       {ordering && (
         <OrderDialog
+          priority={priority}
           patientId={patientId}
           encounterId={encounterId}
           admissionId={admissionId}

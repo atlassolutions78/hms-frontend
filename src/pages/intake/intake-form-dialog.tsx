@@ -1,4 +1,6 @@
-import { useState, type FormEvent } from "react"
+import { AuthContext } from "@/lib/auth"
+import { requiresTriage, EMERGENCY } from "./departments"
+import { useContext, useState, type FormEvent } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { parseISO } from "date-fns"
 import { X } from "lucide-react"
@@ -112,6 +114,7 @@ export function IntakeFormDialog({
   )
   const [reason, setReason] = useState(editing?.reason ?? "")
   // A walk-in: urgent ones go to the top of the list, with a reason.
+  const auth = useContext(AuthContext)
   const [urgent, setUrgent] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
@@ -337,7 +340,20 @@ export function IntakeFormDialog({
 
           {!appointments && (
             <>
-              <PriorityPicker urgent={urgent} onChange={setUrgent} />
+              {department && (
+                <p className="text-sm font-medium text-primary">
+                  {t(
+                    requiresTriage(department)
+                      ? "triage.wait"
+                      : department === EMERGENCY
+                        ? "triage.emergency"
+                        : "triage.ready"
+                  )}
+                </p>
+              )}
+              {auth?.user.role !== "reception" && (
+                <PriorityPicker urgent={urgent} onChange={setUrgent} />
+              )}
               {urgent && (
                 <Field label={t("queue.reason")} required>
                   <Input

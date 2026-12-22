@@ -32,7 +32,9 @@ import {
   type Visit,
   type Ward,
 } from "./care"
+import { useOrders } from "@/pages/diagnostics/diagnostics"
 import { TestsCard } from "@/pages/diagnostics/tests-card"
+import { useMedicines } from "@/pages/pharmacy/pharmacy"
 import { MedicineEntry, PickedRows } from "@/pages/pharmacy/medicine-picker"
 import { PharmacyStatus } from "@/pages/pharmacy/pharmacy-status"
 import { VitalsGrid } from "./care-parts"
@@ -74,14 +76,41 @@ function VisitForm({ visit }: { visit: Visit }) {
   const auth = useContext(AuthContext)
   const canChange =
     auth?.user?.role === "doctor" || auth?.user?.role === "admin"
-  const canOrder = !finished && canChange
+  const canOrder =
+    (visit.status === "with-doctor" || visit.status === "investigations") &&
+    canChange &&
+    (auth?.user.role === "admin" ||
+      !visit.doctorId ||
+      auth?.user.doctorId === visit.doctorId)
+  const orders = useOrders({ encounterId: visit.id })
+  const blocked = orders.error
+    ? "flow.loadError"
+    : !orders.data
+      ? "diag.loading"
+      : orders.data.some((o) => !o.done)
+        ? "flow.sent"
+        : visit.status === "investigations"
+          ? "flow.returnHint"
+          : orders.data.some((o) => !o.reviewedAt)
+            ? "flow.reviewHint"
+            : ""
   const start = visit.consultation
   const [form, setForm] = useState<Consultation>({
     diagnoses: [],
     prescriptions: [],
     ...start,
   })
-  const [followUpDays, setFollowUpDays] = useState(7)
+  const medicines = useMedicines()
+  const external = form.prescriptions.filter(
+    (line) =>
+      line.outside ??
+      (!line.medicineId ||
+        (medicines.data?.find((m) => m.id === line.medicineId)?.onHand ?? 0) ===
+          0)
+  )
+  const outsideOnly =
+    external.length > 0 && external.length === form.prescriptions.length
+  const [followUpDays, setFollowUpDays] = useState(start?.followUpDays ?? 7)
   const [saved, setSaved] = useState<"idle" | "saving" | "saved" | "error">(
     "idle"
   )
@@ -116,17 +145,35 @@ function VisitForm({ visit }: { visit: Visit }) {
     setSaved("saving")
   }
 
+  async function leave() {
+    setPending(true)
+    try {
+      await api("visits/" + visit.id, { ...form, followUpDays }, "PATCH")
+      for (const key of ["queue", "visit", "dashboard"])
+        void queryClient.invalidateQueries({ queryKey: [key] })
+      navigate("/opd")
+    } catch (cause) {
+      setError(errorText(cause))
+      setPending(false)
+    }
+  }
+
   async function finish() {
     setPending(true)
     setError("")
     try {
       const result = await api<{
+        outsideOnly?: boolean
         followUp?: { startsAt: string }
         referral?: { ticket: string }
       }>(`visits/${visit.id}/finish`, { ...form, followUpDays })
       for (const key of [
         "queue",
         "visit",
+        "medicines",
+        "prescriptions",
+        "bills",
+        "dashboard",
         "appointments",
         "admissions",
         "intake-history",
@@ -145,7 +192,9 @@ function VisitForm({ visit }: { visit: Visit }) {
               })
             : form.outcome === "admit"
               ? t("care.visit.toast.admit", { name: visit.patientName })
-              : t("care.visit.toast.home", { name: visit.patientName })
+              : result.outsideOnly
+                ? t("pharm.pick.directBilling")
+                : t("care.visit.toast.home", { name: visit.patientName })
       )
       navigate("/opd")
     } catch (cause) {
@@ -223,6 +272,29 @@ function VisitForm({ visit }: { visit: Visit }) {
 
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
         <aside className="flex flex-col gap-5 lg:w-80 lg:shrink-0">
+          {visit.triage && (
+            <Card className="gap-2 p-4 text-sm wrap-anywhere">
+              <h3 className="font-semibold">
+                {t("nav.triage")} ·{" "}
+                {t(
+                  visit.triage.priority === "urgent"
+                    ? "queue.urgent"
+                    : "queue.normal"
+                )}
+              </h3>
+              <p>{visit.triage.complaint}</p>
+              {visit.triage.readings.takenAt !== visit.vitals?.takenAt && (
+                <>
+                  <VitalsGrid vitals={visit.triage.readings} />
+                  <p>{visit.triage.readings.note}</p>
+                </>
+              )}
+              <span className="text-xs text-muted-foreground">
+                {visit.triage.readings.takenBy} ·{" "}
+                {timeLabel(visit.triage.readings.takenAt)}
+              </span>
+            </Card>
+          )}
           <Card className="gap-3 p-4">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold">
@@ -294,8 +366,19 @@ function VisitForm({ visit }: { visit: Visit }) {
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col gap-4">
-          <fieldset disabled={finished} className="contents">
+          <fieldset disabled={!canOrder} className="contents">
             <Step title={t("care.visit.step1")}>
+              {visit.triage && !form.complaint && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    set("complaint", visit.triage?.complaint.slice(0, 300))
+                  }
+                >
+                  {t("flow.copy")}
+                </Button>
+              )}
               <Field label={t("care.visit.complaint")}>
                 <Input
                   maxLength={300}
@@ -322,20 +405,48 @@ function VisitForm({ visit }: { visit: Visit }) {
                 onChange={(e) => set("examination", e.target.value)}
               />
             </Step>
+          </fieldset>
+          <TestsCard
+            priority={visit.priority === "urgent"}
+            patientId={visit.patientId}
+            encounterId={visit.id}
+            subtitle={[
+              [rankLabel(visit.patient.rank), visit.patientName]
+                .filter(Boolean)
+                .join(" "),
+              patientNumber(visit.patient.number),
+              `${t("diag.opd")} ${visit.ticket}`,
+            ].join(" · ")}
+            canOrder={canOrder}
+          />
 
+          <fieldset disabled={!canOrder} className="contents">
             <Step title={t("care.visit.step3")}>
+              <Field label={t("flow.provisional")}>
+                <Input
+                  maxLength={500}
+                  value={form.provisional ?? ""}
+                  onChange={(e) => set("provisional", e.target.value)}
+                />
+              </Field>
+              <p className="text-sm font-medium">{t("flow.final")}</p>
               <DiagnosisPicker
                 value={form.diagnoses}
                 onChange={(next) => set("diagnoses", next)}
-                readOnly={finished}
+                readOnly={!canOrder}
               />
             </Step>
           </fieldset>
 
           <Step title={t("care.visit.step4")}>
-            {finished ? (
+            {!canOrder ? (
               visit.pharmacy ? (
-                <PharmacyStatus rx={visit.pharmacy} canChange={canChange} />
+                <>
+                  <PharmacyStatus rx={visit.pharmacy} canChange={canChange} />
+                  <PickedRows
+                    rows={form.prescriptions.filter((line) => line.outside)}
+                  />
+                </>
               ) : (
                 <>
                   {form.prescriptions.length ? (
@@ -375,37 +486,32 @@ function VisitForm({ visit }: { visit: Visit }) {
                     set("prescriptions", [...form.prescriptions, row])
                   }
                 />
-                <div className="flex items-start gap-2.5 rounded-xl bg-brand-gold/15 px-3.5 py-3 text-[13px] text-muted-foreground">
-                  <Info
-                    className="mt-0.5 size-4 shrink-0 text-[#8a7a45] dark:text-brand-gold"
-                    aria-hidden
-                  />
-                  <span>
-                    {t(
-                      form.outcome === "admit"
-                        ? "pharm.pick.toChart"
-                        : "pharm.pick.goesToPharmacy"
-                    )}
-                  </span>
-                </div>
+                {form.prescriptions.length > 0 && medicines.data && (
+                  <div className="flex items-start gap-2.5 rounded-xl bg-brand-gold/15 px-3.5 py-3 text-[13px] text-muted-foreground">
+                    <Info
+                      className="mt-0.5 size-4 shrink-0 text-[#8a7a45] dark:text-brand-gold"
+                      aria-hidden
+                    />
+                    <span>
+                      {t(
+                        form.outcome === "admit"
+                          ? "pharm.pick.toChart"
+                          : outsideOnly
+                            ? form.outcome === "refer"
+                              ? "pharm.pick.external"
+                              : "pharm.pick.directBilling"
+                            : external.length
+                              ? "pharm.pick.mixed"
+                              : "pharm.pick.goesToPharmacy"
+                      )}
+                    </span>
+                  </div>
+                )}
               </>
             )}
           </Step>
 
-          <TestsCard
-            patientId={visit.patientId}
-            encounterId={visit.id}
-            subtitle={[
-              [rankLabel(visit.patient.rank), visit.patientName]
-                .filter(Boolean)
-                .join(" "),
-              patientNumber(visit.patient.number),
-              `${t("diag.opd")} ${visit.ticket}`,
-            ].join(" · ")}
-            canOrder={canOrder}
-          />
-
-          <fieldset disabled={finished} className="contents">
+          <fieldset disabled={!canOrder} className="contents">
             <Step title={t("care.visit.step5")}>
               <div role="radiogroup" className="grid gap-2 sm:grid-cols-4">
                 {OUTCOMES.map((outcome) => (
@@ -445,21 +551,32 @@ function VisitForm({ visit }: { visit: Visit }) {
             </Step>
 
             {error && <ErrorNote>{error}</ErrorNote>}
-            {!finished && (
+            {canOrder && blocked && (
+              <p role="status" className="rounded-xl bg-muted p-3 text-sm">
+                {t(blocked)}
+              </p>
+            )}
+            {canOrder && (
               <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="lg"
-                  nativeButton={false}
-                  render={<Link to="/opd" />}
+                  disabled={pending}
+                  onClick={() => void leave()}
                 >
                   {t("care.visit.later")}
                 </Button>
                 <Button
                   type="button"
                   size="lg"
-                  disabled={pending}
+                  disabled={
+                    pending ||
+                    !!blocked ||
+                    !form.diagnoses.length ||
+                    !form.outcome ||
+                    visit.status !== "with-doctor"
+                  }
                   onClick={() => void finish()}
                 >
                   {pending

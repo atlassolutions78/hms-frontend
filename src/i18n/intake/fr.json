@@ -85,6 +85,7 @@
   "intake.calendar.hint": "Cliquez une heure vide pour réserver, ou un rendez-vous pour son menu.",
   "intake.slot.busy": "Patient occupé",
   "intake.status.called": "Appelé",
+  "intake.status.investigations": "Examens",
   "intake.status.with-doctor": "Chez le médecin",
   "intake.status.done": "Vu"
 }

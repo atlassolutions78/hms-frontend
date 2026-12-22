@@ -18,6 +18,7 @@ import {
 
 /** A medicine as the doctor writes it: picked from the list, or by hand. */
 export type PickedMedicine = {
+  outside?: boolean
   medicineId?: string
   medicine: string
   dose: string
@@ -55,6 +56,7 @@ function rowStock(
   m: MedicineRow | undefined,
   ward: boolean
 ) {
+  if (row.outside) return { text: t("pharm.pick.external"), red: true }
   if (!m) return { text: t("pharm.pick.notListed"), red: true }
   if (m.onHand === 0) return { text: t("pharm.pick.outBuys"), red: true }
   const qty = quantityFor(m, row.often, ward ? 3 : Number(row.days) || 1)

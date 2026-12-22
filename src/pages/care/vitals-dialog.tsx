@@ -39,10 +39,12 @@ const toNumber = (value?: string) =>
  */
 export function VitalsDialog({
   entry,
+  triage = false,
   stayId,
   onClose,
 }: {
   /** Record for a ward stay instead of a queue ticket. */
+  triage?: boolean
   stayId?: string
   entry: Pick<
     QueueEntry,
@@ -53,6 +55,8 @@ export function VitalsDialog({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const old = entry.vitals
+  const [complaint, setComplaint] = useState("")
+  const [urgent, setUrgent] = useState(entry.priority === "urgent")
   const [draft, setDraft] = useState<Draft>(() => {
     const start: Draft = {}
     for (const key of [
@@ -98,12 +102,21 @@ export function VitalsDialog({
     setError("")
     try {
       await api(
-        stayId ? `admissions/${stayId}/vitals` : `queue/${entry.id}/vitals`,
+        stayId
+          ? `admissions/${stayId}/vitals`
+          : `queue/${entry.id}/${triage ? "complete-triage" : "vitals"}`,
         {
           ...values,
           pain,
           note,
-          urgentReason: canMarkUrgent && markUrgent ? reason : undefined,
+          complaint: triage ? complaint.trim() : undefined,
+          urgentReason: triage
+            ? urgent
+              ? t("nav.triage")
+              : undefined
+            : canMarkUrgent && markUrgent
+              ? reason
+              : undefined,
         }
       )
       for (const key of stayId ? ["stay"] : ["queue", "visit"])
@@ -121,12 +134,26 @@ export function VitalsDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{t("care.vitals.title")}</DialogTitle>
+          <DialogTitle>
+            {t(triage ? "nav.triage" : "care.vitals.title")}
+          </DialogTitle>
           <DialogDescription>
             {entry.ticket} · {entry.patientName}
           </DialogDescription>
         </DialogHeader>
         <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+          {triage && (
+            <label className="grid gap-2 text-sm font-medium">
+              {t("triage.complaint")}
+              <Textarea
+                required
+                maxLength={500}
+                rows={2}
+                value={complaint}
+                onChange={(e) => setComplaint(e.target.value)}
+              />
+            </label>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <Reading
               label={t("care.vitals.pressure")}
@@ -221,7 +248,20 @@ export function VitalsDialog({
             />
           </label>
 
-          {canMarkUrgent && (
+          {triage && (
+            <label className="flex items-center gap-3 text-sm font-medium">
+              {t("triage.priority")}
+              <select
+                className="rounded-lg border bg-background p-2"
+                value={urgent ? "urgent" : "normal"}
+                onChange={(e) => setUrgent(e.target.value === "urgent")}
+              >
+                <option value="normal">{t("queue.normal")}</option>
+                <option value="urgent">{t("queue.urgent")}</option>
+              </select>
+            </label>
+          )}
+          {!triage && canMarkUrgent && (
             <div className="flex flex-col gap-2 rounded-xl bg-destructive/10 px-3.5 py-3 text-sm">
               <span className="flex items-start gap-2 text-destructive">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0" />
@@ -242,8 +282,13 @@ export function VitalsDialog({
             <Button type="button" variant="outline" onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={pending}>
-              {pending ? t("common.saving") : t("care.vitals.save")}
+            <Button
+              type="submit"
+              disabled={pending || (triage && !complaint.trim())}
+            >
+              {pending
+                ? t("common.saving")
+                : t(triage ? "triage.complete" : "care.vitals.save")}
             </Button>
           </DialogFooter>
         </form>

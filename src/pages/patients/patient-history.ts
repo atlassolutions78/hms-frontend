@@ -18,6 +18,8 @@ export type HistoryVisit = {
   /** Set when the visit came from checking in an appointment. */
   appointmentId?: string
   arrivedAt: string
+  investigationStage?: "awaiting" | "processing" | "ready"
+  returnedAt?: string
   status: string
 }
 

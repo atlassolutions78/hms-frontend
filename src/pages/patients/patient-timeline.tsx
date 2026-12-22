@@ -35,6 +35,7 @@ export type AppointmentActions = {
  *  red text only for a missed booking. */
 const BADGE: Record<string, string> = {
   waiting: "bg-primary text-primary-foreground",
+  investigations: "bg-primary text-primary-foreground",
   called: "bg-primary text-primary-foreground",
   "with-doctor": "bg-primary text-primary-foreground",
   scheduled: "bg-brand-50 font-semibold text-brand-800",
@@ -109,13 +110,20 @@ export function NowCard({
     label = t("patients.now.here")
     const where = [waiting.room, waiting.doctorName].filter(Boolean).join(" · ")
     title =
-      waiting.status === "called"
-        ? t("patients.now.calledTo", { where: where || t("queue.frontDesk") })
-        : waiting.status === "with-doctor"
-          ? t("patients.now.withDoctor", {
-              where: where || waiting.department,
-            })
-          : t("patients.now.waitingIn", { department: waiting.department })
+      waiting.status === "investigations"
+        ? t(
+            "flow." +
+              (waiting.returnedAt
+                ? "returned"
+                : (waiting.investigationStage ?? "waiting"))
+          )
+        : waiting.status === "called"
+          ? t("patients.now.calledTo", { where: where || t("queue.frontDesk") })
+          : waiting.status === "with-doctor"
+            ? t("patients.now.withDoctor", {
+                where: where || waiting.department,
+              })
+            : t("patients.now.waitingIn", { department: waiting.department })
     detail = [
       t(
         waiting.appointmentId
@@ -142,7 +150,7 @@ export function NowCard({
         >
           {t("patients.now.openQueue")}
         </Button>
-        {waiting.status !== "with-doctor" && (
+        {(waiting.status === "called" || waiting.status === "waiting") && (
           <Button
             variant="ghost"
             className="text-muted-foreground"

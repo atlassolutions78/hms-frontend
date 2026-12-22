@@ -85,6 +85,7 @@
   "intake.calendar.hint": "Click an empty time to book it, or a booking for its menu.",
   "intake.slot.busy": "Patient busy",
   "intake.status.called": "Called",
+  "intake.status.investigations": "Investigations",
   "intake.status.with-doctor": "With doctor",
   "intake.status.done": "Seen"
 }

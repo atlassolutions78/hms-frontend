@@ -49,6 +49,7 @@ export type TestOrder = {
   reportedAt?: string
   reportedBy?: string
   corrections?: { text: string; by: string; at: string }[]
+  reviewedAt?: string
   seenAt?: string
   patientName: string
   patientNumber: number
@@ -78,7 +79,7 @@ export function useOrders(scope: {
   return useQuery({
     queryKey: ["orders", query],
     queryFn: () => api<TestOrder[]>(`orders?${query}`),
-    refetchInterval: 30_000,
+    refetchInterval: 5000,
   })
 }
 
@@ -87,7 +88,7 @@ export function useWorklist(kind: "lab" | "radiology") {
   return useQuery({
     queryKey: ["worklist", kind],
     queryFn: () => api<TestOrder[]>(`${kind}/orders`),
-    refetchInterval: 20_000,
+    refetchInterval: 5000,
   })
 }
 
