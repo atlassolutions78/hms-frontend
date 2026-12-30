@@ -35,6 +35,8 @@ export type DayHours = { from: string; to: string } | null
 
 export type Schedule = {
   departments: string[]
+  /** The services they practise, inside those departments. */
+  services?: string[]
   slotMinutes: number
   breakFrom?: string
   breakTo?: string

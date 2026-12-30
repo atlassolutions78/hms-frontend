@@ -97,7 +97,7 @@ export function isOnActiveDuty(person: { serviceStatus: string }) {
   return person.serviceStatus === "ACTIVE_DUTY"
 }
 
-/** "Jeanne Uwase (Spouse) · +250788123456". */
+/** "Jeanne Uwase (Spouse) · +243812123456". */
 export function emergencyContactLine(kin: RosterPerson["nextOfKin"]) {
   if (!kin) return undefined
   const who = [kin.name, kin.relationship && `(${kin.relationship})`]

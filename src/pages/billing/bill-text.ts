@@ -9,6 +9,7 @@ import {
   type BillRow,
   type Charge,
 } from "./billing"
+import { unitLabel } from "@/lib/departments"
 
 /** "Friday 18 December", in Kigali. */
 export function longDay(language: string) {
@@ -45,7 +46,9 @@ export function rowSub(t: TFunction, language: string, b: BillRow) {
     case "bed":
       return t("bill.sub.bed")
     case "paid":
-      return b.kind === "stay" ? (b.wardName ?? "") : (b.department ?? "")
+      return b.kind === "stay"
+        ? unitLabel(b.wardName ?? "")
+        : (b.department ?? "")
     default:
       if (b.kind === "stay")
         return [b.bed && t("care.admit.bedN", { n: b.bed }), b.reason]
@@ -82,7 +85,7 @@ export function stripLine(t: TFunction, language: string, b: BillDetail) {
   const parts: string[] = [t("bill.billN", { number: b.number })]
   if (b.kind === "stay") {
     parts.push(
-      [b.wardName, b.bed && t("care.admit.bedN", { n: b.bed })]
+      [unitLabel(b.wardName), b.bed && t("care.admit.bedN", { n: b.bed })]
         .filter(Boolean)
         .join(", ")
     )

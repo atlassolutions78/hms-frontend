@@ -5,6 +5,7 @@ import { hoursOn, kigaliDate, type Doctor } from "@/lib/schedule"
 import { departmentCode } from "@/pages/intake/departments"
 import type { Consultation, Vitals } from "@/pages/care/care"
 import type { IntakeEntry } from "@/pages/intake/intake"
+import type { Acuity } from "@/pages/care/emergency"
 
 /** waiting → called → with-doctor → done; cancelled when taken off. */
 export type QueueStatus =
@@ -27,6 +28,11 @@ export type QueueEntry = Assessment & {
   status: QueueStatus
   priority: "normal" | "urgent"
   urgentReason?: string
+  /** Emergency only: 1 (resuscitation) to 5 (non-urgent). */
+  acuity?: Acuity
+  acuityBy?: string
+  acuityAt?: string
+  acuityHistory?: { level: Acuity; by: string; at: string }[]
   doctorId?: number
   doctorName?: string
   room?: string

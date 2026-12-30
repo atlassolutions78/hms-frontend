@@ -20,6 +20,12 @@ export type Patient = {
   rank?: string
   unit?: string
   bloodGroup?: string
+  /** Brought in for emergency care before anyone knew who they are: the
+   *  name is a placeholder and the date of birth an estimate, until the
+   *  front desk completes the details. */
+  unidentified?: boolean
+  /** Set when the patient died in the hospital. */
+  diedAt?: string
 }
 
 export class ApiError extends Error {

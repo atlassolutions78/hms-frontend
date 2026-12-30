@@ -8,6 +8,7 @@ import { usePageTitle } from "@/lib/page-title"
 import { useTodayQueue, type QueueEntry } from "@/pages/queue/queue"
 import { useWait } from "@/pages/queue/queue-lane"
 import { minutesSince } from "@/pages/queue/queue"
+import { TRIAGE } from "@/pages/intake/departments"
 import { needsTriage } from "./triage"
 import { VitalsDialog } from "./vitals-dialog"
 
@@ -56,7 +57,10 @@ export function TriagePage() {
             <div className="min-w-40 flex-1">
               <h2 className="font-semibold">{entry.patientName}</h2>
               <p className="text-sm text-muted-foreground">
-                {entry.department} · {wait(minutesSince(entry.arrivedAt))}
+                {entry.department === TRIAGE
+                  ? t("triage.walkIn")
+                  : t("triage.booked", { department: entry.department })}{" "}
+                · {wait(minutesSince(entry.arrivedAt))}
               </p>
               {entry.priority === "urgent" && (
                 <p className="text-sm font-medium text-destructive">
@@ -82,7 +86,13 @@ export function TriagePage() {
         <VitalsDialog
           triage
           entry={current}
-          onClose={() => setCurrent(undefined)}
+          onClose={() => {
+            // Completing triage first makes this a no-op on the server.
+            void api(`queue/${current.id}/cancel-triage`, {})
+              .catch(() => undefined)
+              .finally(() => client.invalidateQueries({ queryKey: ["queue"] }))
+            setCurrent(undefined)
+          }}
         />
       )}
     </div>

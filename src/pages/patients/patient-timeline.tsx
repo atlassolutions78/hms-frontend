@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { TRIAGE } from "@/pages/intake/departments"
 import { Link } from "react-router"
 import { CalendarClock, DoorOpen, LogIn, UserX, XCircle } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -21,6 +22,7 @@ import {
   shortDay,
   timeLabel,
 } from "./patient-history"
+import { unitLabel } from "@/lib/departments"
 
 /** What the booking buttons do. */
 export type AppointmentActions = {
@@ -123,7 +125,9 @@ export function NowCard({
             ? t("patients.now.withDoctor", {
                 where: where || waiting.department,
               })
-            : t("patients.now.waitingIn", { department: waiting.department })
+            : waiting.department === TRIAGE
+              ? t("triage.wait")
+              : t("patients.now.waitingIn", { department: waiting.department })
     detail = [
       t(
         waiting.appointmentId
@@ -164,7 +168,7 @@ export function NowCard({
   } else if (expected) {
     badge = <DayBadge iso={expected.startsAt} />
     label = t("patients.now.expected")
-    title = `${timeLabel(expected.startsAt)} · ${expected.department}`
+    title = `${timeLabel(expected.startsAt)} · ${unitLabel(expected.department)}`
     detail = [
       expected.doctorName ?? t("intake.anyDoctor"),
       isOverdue(expected) && t("intake.overdue"),
@@ -437,7 +441,9 @@ function Entry({
             <span className="text-xs font-semibold text-muted-foreground">
               {kind}
             </span>
-            <span className="text-[15px] font-semibold">{item.department}</span>
+            <span className="text-[15px] font-semibold">
+              {unitLabel(item.department)}
+            </span>
             <span className="text-sm text-muted-foreground">{detail}</span>
           </div>
           <div className="flex items-center gap-2">

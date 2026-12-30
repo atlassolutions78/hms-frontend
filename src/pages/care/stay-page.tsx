@@ -47,6 +47,7 @@ import {
 } from "./care"
 import { DischargeDialog } from "./discharge-dialog"
 import { VitalsDialog } from "./vitals-dialog"
+import { unitLabel } from "@/lib/departments"
 
 const CONDITIONS: Condition[] = ["stable", "watch", "ready"]
 const day = (iso: string, language: string) =>
@@ -163,7 +164,7 @@ function StayView({ stay }: { stay: Stay }) {
                 }),
               p.bloodGroup &&
                 t("care.visit.blood", { group: bloodGroupLabel(p.bloodGroup) }),
-              `${stay.wardName}, ${t("care.admit.bedN", { n: stay.bed })}`,
+              `${unitLabel(stay.wardName)}, ${t("care.admit.bedN", { n: stay.bed })}`,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -315,7 +316,10 @@ function StayView({ stay }: { stay: Stay }) {
                 .filter(Boolean)
                 .join(" "),
               patientNumber(stay.patientNumber),
-              t("diag.wardBed", { ward: stay.wardName, bed: stay.bed }),
+              t("diag.wardBed", {
+                ward: unitLabel(stay.wardName),
+                bed: stay.bed,
+              }),
             ].join(" · ")}
             canOrder={canPrescribe && open}
           />
@@ -336,7 +340,7 @@ function StayView({ stay }: { stay: Stay }) {
           stayId={stay.id}
           entry={{
             id: stay.id,
-            ticket: `${stay.wardName}, ${t("care.admit.bedN", { n: stay.bed })}`,
+            ticket: `${unitLabel(stay.wardName)}, ${t("care.admit.bedN", { n: stay.bed })}`,
             patientName: stay.patientName,
             status: "done",
             priority: "normal",

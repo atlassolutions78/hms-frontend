@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils"
 import { needsTriage } from "@/pages/care/triage"
 import { EMERGENCY } from "@/pages/intake/departments"
 import { minutesSince, type Lane, type QueueEntry } from "./queue"
+import { unitLabel } from "@/lib/departments"
 
 /** What the desk can do to a ticket. */
 export type QueueActions = {
@@ -61,7 +62,7 @@ export function QueueLane({
     <Card className="gap-3 p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="font-semibold">{lane.department}</h2>
+          <h2 className="font-semibold">{unitLabel(lane.department)}</h2>
           <p className="text-xs text-muted-foreground">
             {lane.doctors.length
               ? lane.doctors.length === 1
@@ -121,7 +122,7 @@ function ServingRow({
         >
           {entry.patientName}
         </Link>
-        <span className="block truncate text-xs text-sidebar-foreground/75">
+        <span className="block text-xs break-words text-sidebar-foreground/75">
           {called
             ? t("queue.calledTo", {
                 where: where || t("queue.frontDesk"),
@@ -183,32 +184,37 @@ function WaitingRow({
       <div className="min-w-0 flex-1">
         <Link
           to={`/patients/${entry.patientId}`}
-          className="block truncate text-sm font-medium hover:underline"
+          className="block text-sm leading-snug font-medium break-words hover:underline"
         >
           {entry.patientName}
         </Link>
-        <span
-          className={cn(
-            "block truncate text-xs",
-            urgent ? "font-semibold text-destructive" : "text-muted-foreground"
-          )}
-        >
-          {urgent
-            ? [t("queue.urgent"), entry.urgentReason, how]
+        <span className="block text-xs break-words text-muted-foreground">
+          {urgent ? (
+            <>
+              <span className="font-semibold text-destructive">
+                {entry.acuity
+                  ? t("emergency.levelShort", { level: entry.acuity })
+                  : t("queue.urgent")}
+              </span>
+              {[entry.urgentReason, how]
                 .filter(Boolean)
-                .join(" · ")
-            : `${entry.appointmentId ? t("queue.appointment") : t("queue.walkIn")} · ${how}`}
+                .map((part) => ` · ${part}`)
+                .join("")}
+            </>
+          ) : (
+            `${entry.appointmentId ? t("queue.appointment") : t("queue.walkIn")} · ${how}`
+          )}
+        </span>
+        <span className="mt-0.5 block text-xs font-medium text-primary">
+          {t(
+            needsTriage(entry)
+              ? entry.triageStarted
+                ? "triage.active"
+                : "triage.wait"
+              : "triage.ready"
+          )}
         </span>
       </div>
-      <span className="text-xs font-medium text-primary">
-        {t(
-          needsTriage(entry)
-            ? entry.triageStarted
-              ? "triage.active"
-              : "triage.wait"
-            : "triage.ready"
-        )}
-      </span>
       {!needsTriage(entry) && position === 1 && (
         <Button
           size="sm"

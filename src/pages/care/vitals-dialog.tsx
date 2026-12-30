@@ -3,7 +3,8 @@ import { useQueryClient } from "@tanstack/react-query"
 import { TriangleAlert } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
-import { ErrorNote } from "@/components/field"
+import { ErrorNote, Field } from "@/components/field"
+import { OptionSelect } from "@/components/option-select"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -17,7 +18,10 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { api, errorText } from "@/lib/hms-api"
 import { cn } from "@/lib/utils"
+import { TRIAGE } from "@/pages/intake/departments"
+import { useDepartmentNames, unitLabel } from "@/lib/departments"
 import type { QueueEntry } from "@/pages/queue/queue"
+import { ACUITY_LEVELS, ACUITY_TARGET, type Acuity } from "./emergency"
 import {
   VITAL_FIELDS,
   bmiOf,
@@ -40,23 +44,36 @@ const toNumber = (value?: string) =>
 export function VitalsDialog({
   entry,
   triage = false,
+  emergency = false,
   stayId,
   onClose,
 }: {
   /** Record for a ward stay instead of a queue ticket. */
   triage?: boolean
+  /** Emergency grading: the readings and the level, together. */
+  emergency?: boolean
   stayId?: string
   entry: Pick<
     QueueEntry,
     "id" | "ticket" | "patientName" | "status" | "priority" | "vitals"
-  >
+  > &
+    Partial<Pick<QueueEntry, "acuity">> &
+    Partial<Pick<QueueEntry, "department">>
   onClose: () => void
 }) {
+  const departmentNames = useDepartmentNames()
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const old = entry.vitals
+  // Triage is a fresh assessment: start it blank, not from older readings.
+  const old = triage ? undefined : entry.vitals
   const [complaint, setComplaint] = useState("")
+  // Where the nurse sends the patient: a walk-in has none yet; a booked
+  // patient starts with their appointment's department.
+  const [department, setDepartment] = useState(
+    entry.department && entry.department !== TRIAGE ? entry.department : ""
+  )
   const [urgent, setUrgent] = useState(entry.priority === "urgent")
+  const [level, setLevel] = useState<Acuity | undefined>(entry.acuity)
   const [draft, setDraft] = useState<Draft>(() => {
     const start: Draft = {}
     for (const key of [
@@ -98,10 +115,14 @@ export function VitalsDialog({
       setError(t("care.vitals.empty"))
       return
     }
+    if (emergency && !level) {
+      setError(t("emergency.levelRequired"))
+      return
+    }
     setPending(true)
     setError("")
     try {
-      await api(
+      const saved = await api<{ ticket?: string; department?: string }>(
         stayId
           ? `admissions/${stayId}/vitals`
           : `queue/${entry.id}/${triage ? "complete-triage" : "vitals"}`,
@@ -110,6 +131,8 @@ export function VitalsDialog({
           pain,
           note,
           complaint: triage ? complaint.trim() : undefined,
+          department: triage ? department : undefined,
+          level: emergency ? level : undefined,
           urgentReason: triage
             ? urgent
               ? t("nav.triage")
@@ -121,7 +144,21 @@ export function VitalsDialog({
       )
       for (const key of stayId ? ["stay"] : ["queue", "visit"])
         void queryClient.invalidateQueries({ queryKey: [key] })
-      toast.success(t("care.vitals.saved", { ticket: entry.ticket }))
+      toast.success(
+        emergency && level
+          ? t("emergency.toast", {
+              name: entry.patientName,
+              level,
+              label: t(`emergency.level.${level}`),
+            })
+          : triage
+            ? t("triage.sent", {
+                name: entry.patientName,
+                department: saved?.department ?? department,
+                ticket: saved?.ticket ?? entry.ticket,
+              })
+            : t("care.vitals.saved", { ticket: entry.ticket })
+      )
       onClose()
     } catch (cause) {
       setError(errorText(cause))
@@ -135,7 +172,13 @@ export function VitalsDialog({
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            {t(triage ? "nav.triage" : "care.vitals.title")}
+            {t(
+              emergency
+                ? "emergency.assess"
+                : triage
+                  ? "nav.triage"
+                  : "care.vitals.title"
+            )}
           </DialogTitle>
           <DialogDescription>
             {entry.ticket} · {entry.patientName}
@@ -249,19 +292,84 @@ export function VitalsDialog({
           </label>
 
           {triage && (
-            <label className="flex items-center gap-3 text-sm font-medium">
-              {t("triage.priority")}
-              <select
-                className="rounded-lg border bg-background p-2"
-                value={urgent ? "urgent" : "normal"}
-                onChange={(e) => setUrgent(e.target.value === "urgent")}
-              >
-                <option value="normal">{t("queue.normal")}</option>
-                <option value="urgent">{t("queue.urgent")}</option>
-              </select>
-            </label>
+            <Field label={t("triage.sendTo")} required>
+              <OptionSelect
+                className="border-input bg-card"
+                value={department}
+                onChange={setDepartment}
+                placeholder={t("intake.selectDepartment")}
+                options={departmentNames.map((name) => ({
+                  value: name,
+                  label: unitLabel(name),
+                }))}
+              />
+            </Field>
           )}
-          {!triage && canMarkUrgent && (
+          {triage && (
+            <div className="flex items-center gap-3 text-sm font-medium">
+              {t("triage.priority")}
+              <OptionSelect
+                className="w-40"
+                aria-label={t("triage.priority")}
+                value={urgent ? "urgent" : "normal"}
+                onChange={(value) => setUrgent(value === "urgent")}
+                options={[
+                  { value: "normal", label: t("queue.normal") },
+                  { value: "urgent", label: t("queue.urgent") },
+                ]}
+              />
+            </div>
+          )}
+          {emergency && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-sm font-medium">
+                {t("emergency.level")}
+                <span className="text-destructive"> *</span>
+              </span>
+              <div
+                role="radiogroup"
+                aria-label={t("emergency.level")}
+                className="grid gap-1.5 sm:grid-cols-5"
+              >
+                {ACUITY_LEVELS.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    role="radio"
+                    aria-checked={level === option}
+                    onClick={() => setLevel(option)}
+                    className={cn(
+                      "flex flex-col items-start gap-0.5 rounded-xl border-2 px-2.5 py-2 text-left transition-colors",
+                      level === option
+                        ? "border-primary bg-primary/5"
+                        : "border-border hover:bg-muted"
+                    )}
+                  >
+                    <span className="text-sm font-bold">{option}</span>
+                    <span className="text-xs font-medium">
+                      {t(`emergency.level.${option}`)}
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {ACUITY_TARGET[option]
+                        ? t("emergency.target", {
+                            count: ACUITY_TARGET[option],
+                          })
+                        : t("emergency.targetNow")}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {flagged.length > 0 && (
+                <span className="text-xs text-muted-foreground">
+                  {t("emergency.flaggedHint", {
+                    count: flagged.length,
+                    readings: reason,
+                  })}
+                </span>
+              )}
+            </div>
+          )}
+          {!triage && !emergency && canMarkUrgent && (
             <div className="flex flex-col gap-2 rounded-xl bg-destructive/10 px-3.5 py-3 text-sm">
               <span className="flex items-start gap-2 text-destructive">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0" />
@@ -284,11 +392,21 @@ export function VitalsDialog({
             </Button>
             <Button
               type="submit"
-              disabled={pending || (triage && !complaint.trim())}
+              disabled={
+                pending ||
+                (triage && (!complaint.trim() || !department)) ||
+                (emergency && !level)
+              }
             >
               {pending
                 ? t("common.saving")
-                : t(triage ? "triage.complete" : "care.vitals.save")}
+                : t(
+                    emergency
+                      ? "emergency.saveAssessment"
+                      : triage
+                        ? "triage.complete"
+                        : "care.vitals.save"
+                  )}
             </Button>
           </DialogFooter>
         </form>
@@ -318,7 +436,7 @@ function Reading({
       <div
         className={cn(
           "flex h-10 items-center gap-2 rounded-xl border px-3 text-sm font-medium",
-          flag ? "border-destructive bg-destructive/5" : "bg-input/30"
+          flag ? "border-destructive bg-input/30" : "bg-input/30"
         )}
       >
         {children}

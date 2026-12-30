@@ -19,11 +19,13 @@ import { usePageTitle } from "@/lib/page-title"
 import { ageOnDate, fullName, kigaliDate, patientNumber } from "@/lib/patients"
 import { rankLabel } from "@/lib/roster"
 import { cn } from "@/lib/utils"
-import { DEPARTMENTS } from "@/pages/intake/departments"
+import { EMERGENCY } from "@/pages/intake/departments"
+import { useDepartmentNames, unitLabel } from "@/lib/departments"
 import { minutesSince, timeLabel } from "@/pages/queue/queue"
 import { useWait } from "@/pages/queue/queue-lane"
 import {
   OUTCOMES,
+  EMERGENCY_OUTCOMES,
   useVisit,
   useWards,
   type Consultation,
@@ -40,6 +42,7 @@ import { PharmacyStatus } from "@/pages/pharmacy/pharmacy-status"
 import { VitalsGrid } from "./care-parts"
 import { searchDiagnoses } from "./diagnoses"
 import { VitalsDialog } from "./vitals-dialog"
+import { AllergyNotice } from "@/pages/patients/health-card"
 
 const FOLLOW_UP_DAYS = [3, 7, 14, 28]
 
@@ -192,9 +195,16 @@ function VisitForm({ visit }: { visit: Visit }) {
               })
             : form.outcome === "admit"
               ? t("care.visit.toast.admit", { name: visit.patientName })
-              : result.outsideOnly
-                ? t("pharm.pick.directBilling")
-                : t("care.visit.toast.home", { name: visit.patientName })
+              : form.outcome === "theatre" ||
+                  form.outcome === "transfer" ||
+                  form.outcome === "died"
+                ? t(`care.visit.toast.${form.outcome}`, {
+                    name: visit.patientName,
+                    hospital: form.transferTo,
+                  })
+                : result.outsideOnly
+                  ? t("pharm.pick.directBilling")
+                  : t("care.visit.toast.home", { name: visit.patientName })
       )
       navigate("/opd")
     } catch (cause) {
@@ -250,7 +260,7 @@ function VisitForm({ visit }: { visit: Visit }) {
                     .replace("_POSITIVE", "+")
                     .replace("_NEGATIVE", "-"),
                 }),
-              `${visit.ticket} · ${visit.department}`,
+              `${visit.ticket} · ${unitLabel(visit.department)}`,
               !finished &&
                 t("care.visit.since", {
                   wait: wait(minutesSince(visit.startedAt ?? visit.arrivedAt)),
@@ -269,6 +279,8 @@ function VisitForm({ visit }: { visit: Visit }) {
           {t("care.visit.fullRecord")}
         </Button>
       </section>
+
+      <AllergyNotice patientId={p.id} />
 
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
         <aside className="flex flex-col gap-5 lg:w-80 lg:shrink-0">
@@ -346,7 +358,7 @@ function VisitForm({ visit }: { visit: Visit }) {
                   </span>
                   <span className="text-sm font-medium">
                     {h.consultation?.diagnoses.find((d) => d.main)?.label ??
-                      h.department}
+                      unitLabel(h.department)}
                   </span>
                   {h.consultation?.outcome && (
                     <span className="text-xs text-muted-foreground">
@@ -514,7 +526,10 @@ function VisitForm({ visit }: { visit: Visit }) {
           <fieldset disabled={!canOrder} className="contents">
             <Step title={t("care.visit.step5")}>
               <div role="radiogroup" className="grid gap-2 sm:grid-cols-4">
-                {OUTCOMES.map((outcome) => (
+                {(visit.department === EMERGENCY
+                  ? [...OUTCOMES, ...EMERGENCY_OUTCOMES]
+                  : OUTCOMES
+                ).map((outcome) => (
                   <button
                     key={outcome}
                     type="button"
@@ -758,6 +773,7 @@ function OutcomeDetails({
   wards: Ward[]
   language: string
 }) {
+  const departmentNames = useDepartmentNames()
   const { t } = useTranslation()
   if (!outcome) return null
   return (
@@ -790,10 +806,12 @@ function OutcomeDetails({
             value={form.referTo ?? ""}
             placeholder={t("intake.selectDepartment")}
             onChange={(v) => set("referTo", v)}
-            options={DEPARTMENTS.filter((d) => d !== department).map((d) => ({
-              value: d,
-              label: d,
-            }))}
+            options={departmentNames
+              .filter((d) => d !== department)
+              .map((d) => ({
+                value: d,
+                label: unitLabel(d),
+              }))}
           />
         </Field>
       )}
@@ -819,7 +837,7 @@ function OutcomeDetails({
                       "border-primary ring-1 ring-primary"
                   )}
                 >
-                  <span className="font-medium">{w.name}</span>
+                  <span className="font-medium">{unitLabel(w.name)}</span>
                   <span className="text-xs text-muted-foreground">
                     {t("care.admit.free", { count: w.free })}
                   </span>
@@ -836,6 +854,54 @@ function OutcomeDetails({
           <p className="text-muted-foreground">{t("care.visit.admitHint")}</p>
         </>
       )}
+      {outcome === "theatre" && (
+        <Field label={t("care.emergency.theatreReason")} required>
+          <Input
+            maxLength={300}
+            value={form.theatreReason ?? ""}
+            onChange={(e) => set("theatreReason", e.target.value)}
+          />
+        </Field>
+      )}
+      {outcome === "transfer" && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t("care.emergency.transferTo")} required>
+            <Input
+              maxLength={150}
+              value={form.transferTo ?? ""}
+              onChange={(e) => set("transferTo", e.target.value)}
+            />
+          </Field>
+          <Field label={t("care.emergency.transferReason")} required>
+            <Input
+              maxLength={300}
+              value={form.transferReason ?? ""}
+              onChange={(e) => set("transferReason", e.target.value)}
+            />
+          </Field>
+        </div>
+      )}
+      {outcome === "died" &&
+        (finished && form.deathAt ? (
+          <p>
+            {t("care.emergency.diedAt", {
+              when: `${dateLabel(form.deathAt, language)} ${timeLabel(form.deathAt)}`,
+            })}
+          </p>
+        ) : (
+          <>
+            <Field label={t("care.emergency.deathCause")} required>
+              <Input
+                maxLength={300}
+                value={form.deathCause ?? ""}
+                onChange={(e) => set("deathCause", e.target.value)}
+              />
+            </Field>
+            <p className="text-muted-foreground">
+              {t("care.emergency.diedHint")}
+            </p>
+          </>
+        ))}
     </div>
   )
 }

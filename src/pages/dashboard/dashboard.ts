@@ -55,7 +55,6 @@ export type HospitalDashboard = {
   pharmacy: {
     toHandOut: number
     givenToday: number
-    wardRequests: number
     low: number
   }
   attention: Attention[]

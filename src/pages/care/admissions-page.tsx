@@ -40,6 +40,7 @@ import {
 } from "./care"
 import { AdmitDialog } from "./admit-dialog"
 import { DischargeDialog } from "./discharge-dialog"
+import { unitLabel } from "@/lib/departments"
 
 const CONDITIONS: Condition[] = ["stable", "watch", "ready"]
 
@@ -108,7 +109,7 @@ export function AdmissionsPage() {
             >
               <Card className="h-full gap-2.5 p-4 transition-colors hover:bg-muted/40">
                 <div className="flex items-baseline justify-between">
-                  <span className="font-semibold">{w.name}</span>
+                  <span className="font-semibold">{unitLabel(w.name)}</span>
                   <span
                     className={cn(
                       "text-sm tabular-nums",
@@ -171,7 +172,7 @@ export function AdmissionsPage() {
                       <span className="text-sm text-muted-foreground">
                         {[
                           a.diagnosis ?? a.reason,
-                          a.wardName,
+                          unitLabel(a.wardName),
                           a.requestedByName ?? a.source,
                         ]
                           .filter(Boolean)
@@ -233,7 +234,7 @@ export function AdmissionsPage() {
                     aria-pressed={wardFilter === w.id}
                     onClick={() => setWardFilter(w.id)}
                   >
-                    {w.name}
+                    {unitLabel(w.name)}
                   </Button>
                 ))}
               </div>
@@ -270,7 +271,9 @@ export function AdmissionsPage() {
                       return (
                         <tr key={a.id} className="border-t">
                           <td className="px-4 py-3 whitespace-nowrap">
-                            <span className="font-medium">{a.wardName}</span>
+                            <span className="font-medium">
+                              {unitLabel(a.wardName)}
+                            </span>
                             <span className="text-muted-foreground">
                               {" "}
                               · {t("care.admit.bedN", { n: a.bed })}

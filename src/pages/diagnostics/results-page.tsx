@@ -44,6 +44,7 @@ import {
   useLabOrder,
   type TestOrder,
 } from "./diagnostics"
+import { unitLabel } from "@/lib/departments"
 
 /** /laboratory/:id: enter one order's results, check them, or read them. */
 export function ResultsPage() {
@@ -195,7 +196,7 @@ function ResultsForm({ order: o }: { order: TestOrder }) {
                 .filter(Boolean)
                 .join(", "),
               o.wardName
-                ? t("diag.wardBed", { ward: o.wardName, bed: o.bed })
+                ? t("diag.wardBed", { ward: unitLabel(o.wardName), bed: o.bed })
                 : [t("diag.opd"), o.ticket].filter(Boolean).join(" "),
             ]
               .filter(Boolean)

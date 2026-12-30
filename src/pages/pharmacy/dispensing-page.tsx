@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { byRoute, routeOf } from "@/lib/medicines"
 import { Link } from "react-router"
 import { Info, Search } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -21,6 +22,7 @@ import {
   usePrescriptions,
   type Rx,
 } from "./pharmacy"
+import { unitLabel } from "@/lib/departments"
 
 const TABS = ["waiting", "ready", "given"] as const
 type Tab = (typeof TABS)[number]
@@ -98,7 +100,11 @@ export function DispensingPage() {
       return [t("pharm.ticket", { ticket: rx.ticket }), doctor]
         .filter(Boolean)
         .join(" · ")
-    return [rx.wardName, rx.bed && t("care.admit.bedN", { n: rx.bed }), doctor]
+    return [
+      unitLabel(rx.wardName),
+      rx.bed && t("care.admit.bedN", { n: rx.bed }),
+      doctor,
+    ]
       .filter(Boolean)
       .join(" · ")
   }
@@ -113,6 +119,8 @@ export function DispensingPage() {
         t(bought ? "pharm.boughtOutside" : "pharm.notInStockN", {
           count: out,
         }),
+      !!rx.outside?.length &&
+        t("pharm.toBuyOutside", { count: rx.outside.length }),
     ]
       .filter(Boolean)
       .join(" · ")
@@ -265,7 +273,7 @@ export function DispensingPage() {
                 <div className="flex min-w-0 flex-[1_1_260px] flex-col gap-0.5">
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold">
-                      {wardDone ? rx.wardName : who}
+                      {wardDone ? unitLabel(rx.wardName) : who}
                     </span>
                     <span className="text-xs text-muted-foreground">
                       {wardDone
@@ -283,23 +291,26 @@ export function DispensingPage() {
                   </span>
                 </div>
                 <div className="flex min-w-0 flex-[2_1_300px] flex-wrap gap-1.5">
-                  {rx.lines.map((l) => (
-                    <span
-                      key={l.id}
-                      className={cn(
-                        "rounded-full px-2.5 py-1 text-xs",
-                        missing(l)
-                          ? "bg-destructive/10 text-destructive"
-                          : "bg-muted text-brand-800"
-                      )}
-                    >
-                      {missing(l)
-                        ? t("pharm.chipOut", { name: l.medicine })
-                        : l.outcome === "swap"
-                          ? l.swapName
-                          : l.medicine}
-                    </span>
-                  ))}
+                  {byRoute(rx.lines, (l) => l.form)
+                    .flatMap(({ items }) => items)
+                    .map((l) => (
+                      <span
+                        key={l.id}
+                        title={t(`pharm.route.${routeOf(l.form)}`)}
+                        className={cn(
+                          "rounded-full px-2.5 py-1 text-xs",
+                          missing(l)
+                            ? "bg-destructive/10 text-destructive"
+                            : "bg-muted text-brand-800"
+                        )}
+                      >
+                        {missing(l)
+                          ? t("pharm.chipOut", { name: l.medicine })
+                          : l.outcome === "swap"
+                            ? l.swapName
+                            : l.medicine}
+                      </span>
+                    ))}
                 </div>
                 <div className="flex flex-[0_0_180px] flex-col gap-0.5">
                   <span className="text-[13px]">{count(rx)}</span>

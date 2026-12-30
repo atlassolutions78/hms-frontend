@@ -1,14 +1,17 @@
 import { useState } from "react"
+import { useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { Info } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
+import { BackButton } from "@/components/back-button"
 import { ErrorNote } from "@/components/field"
 import { ProgressBar } from "@/components/progress-bar"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { api, errorText } from "@/lib/hms-api"
 import { usePageTitle } from "@/lib/page-title"
+import { isStore, type StoreId } from "@/lib/stores"
 import { cn } from "@/lib/utils"
 import {
   clock,
@@ -22,19 +25,34 @@ import {
   useSupplies,
   useSupplyRequests,
   type SupplyRequest,
-} from "./pharmacy"
-import { ReceiveDialog } from "./receive-dialog"
-import { AddItemDialog, AdjustSupplyDialog } from "./stock-dialogs"
+} from "@/pages/pharmacy/pharmacy"
+import { ReceiveDialog } from "@/pages/pharmacy/receive-dialog"
+import {
+  AddItemDialog,
+  AdjustSupplyDialog,
+} from "@/pages/pharmacy/stock-dialogs"
+import { requestFrom, useMyStores } from "./stores"
 
-/** A ward waiting over an hour shows in red. */
+/** A request waiting over an hour shows in red. */
 const LATE_REQUEST = 60
 
-/** /inventory: the wards' requests for supplies, and the store. */
-export function InventoryPage() {
+/** /stores/:store: one store's manager page. Only its manager (or an
+ *  administrator) opens it; the API refuses everyone else too. */
+export function StorePage() {
   const { t } = useTranslation()
-  usePageTitle(t("pharm.inv.title"))
-  const requests = useSupplyRequests()
-  const supplies = useSupplies()
+  const { store } = useParams()
+  const mine = useMyStores()
+  usePageTitle(isStore(store) ? t(`stores.name.${store}`) : t("nav.stores"))
+  if (!isStore(store) || !mine.includes(store))
+    return <ErrorNote>{t("stores.notYours")}</ErrorNote>
+  return <Store key={store} store={store} several={mine.length > 1} />
+}
+
+/** The requests to this store, and what it holds. */
+function Store({ store, several }: { store: StoreId; several: boolean }) {
+  const { t } = useTranslation()
+  const requests = useSupplyRequests(store)
+  const supplies = useSupplies(store)
   const duration = useDuration()
   const [picked, setPicked] = useState("")
   const [receiving, setReceiving] = useState(false)
@@ -49,10 +67,11 @@ export function InventoryPage() {
 
   return (
     <div className="flex flex-col gap-5">
+      {several && <BackButton to="/stores">{t("stores.allStores")}</BackButton>}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-0.5">
           <span className="text-sm text-muted-foreground">
-            {t("pharm.inv.what")}
+            {t(`stores.name.${store}`)} · {t(`stores.what.${store}`)}
           </span>
           <h2 className="text-2xl font-semibold tracking-tight">
             {t("pharm.inv.heading")}
@@ -100,7 +119,9 @@ export function InventoryPage() {
                 )}
               >
                 <span className="flex w-full justify-between gap-2">
-                  <span className="text-sm font-semibold">{r.wardName}</span>
+                  <span className="text-sm font-semibold">
+                    {requestFrom(t, r)}
+                  </span>
                   <span
                     className={cn(
                       "text-xs",
@@ -129,7 +150,7 @@ export function InventoryPage() {
 
       <section className="flex flex-col gap-3.5 rounded-[20px] border bg-card p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-semibold">{t("pharm.inv.store")}</h3>
+          <h3 className="font-semibold">{t("stores.inStore")}</h3>
           <div className="flex gap-2">
             <Button
               variant="outline"
@@ -232,17 +253,27 @@ export function InventoryPage() {
       </section>
 
       {receiving && (
-        <ReceiveDialog kind="supply" onClose={() => setReceiving(false)} />
+        <ReceiveDialog
+          kind="supply"
+          store={store}
+          onClose={() => setReceiving(false)}
+        />
       )}
       {adding && (
-        <AddItemDialog kind="supply" onClose={() => setAdding(false)} />
+        <AddItemDialog
+          kind="supply"
+          store={store}
+          onClose={() => setAdding(false)}
+        />
       )}
-      {adjusting && <AdjustSupplyDialog onClose={() => setAdjusting(false)} />}
+      {adjusting && (
+        <AdjustSupplyDialog store={store} onClose={() => setAdjusting(false)} />
+      )}
     </div>
   )
 }
 
-/** One ward's request: how many to give of each, then issue it. */
+/** One request: how many to give of each, then issue it. */
 function RequestPanel({ request: r }: { request: SupplyRequest }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -285,7 +316,7 @@ function RequestPanel({ request: r }: { request: SupplyRequest }) {
             ? "pharm.inv.toast.issued"
             : "pharm.inv.toast.declined",
           {
-            ward: r.wardName,
+            from: requestFrom(t, r),
           }
         )
       )
@@ -300,7 +331,7 @@ function RequestPanel({ request: r }: { request: SupplyRequest }) {
     <section className="flex min-w-0 flex-[2.2_1_0] flex-col gap-3.5 rounded-[20px] border bg-card p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-0.5">
-          <h3 className="text-[17px] font-semibold">{r.wardName}</h3>
+          <h3 className="text-[17px] font-semibold">{requestFrom(t, r)}</h3>
           <span className="text-xs text-muted-foreground">
             {t("pharm.inv.askedBy", { name: r.by, time: clock(r.at) })}
           </span>

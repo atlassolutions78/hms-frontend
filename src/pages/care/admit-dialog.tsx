@@ -17,15 +17,16 @@ import {
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { doctorName, useDoctors } from "@/lib/doctors"
-import { api, errorText, patientNumber } from "@/lib/hms-api"
+import { api, errorText } from "@/lib/hms-api"
 import { cn } from "@/lib/utils"
 import {
   PatientPicker,
+  PatientSummary,
   type PickedPatient,
 } from "@/pages/intake/intake-form-dialog"
 import { useWards, type Admission } from "./care"
-
-const STAYS = [1, 2, 3, 5, 7, 14]
+import { unitLabel } from "@/lib/departments"
+import { ageOnDate, kigaliDate, usePatient } from "@/lib/patients"
 
 /**
  * Give a bed: to a doctor's request (`request`), or straight from the
@@ -58,6 +59,15 @@ export function AdmitDialog({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const chosen = wards.data?.find((w) => w.id === ward)
+  const person = usePatient(request?.patientId ?? patient?.id)
+  const age = ageOnDate(person.data?.dateOfBirth ?? "", kigaliDate())
+  const childrenWard = wards.data?.find((w) => w.kind === "children")
+  const childHint =
+    age !== undefined &&
+    age < 15 &&
+    !!chosen &&
+    !!childrenWard &&
+    chosen.kind !== "children"
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -116,7 +126,7 @@ export function AdmitDialog({
             <DialogDescription>
               {request && moving
                 ? t("care.admit.nowIn", {
-                    ward: request.wardName,
+                    ward: unitLabel(request.wardName),
                     bed: request.bed,
                   })
                 : request
@@ -135,13 +145,8 @@ export function AdmitDialog({
 
           {!request &&
             (patient ? (
-              <div className="flex items-center justify-between rounded-xl border px-3 py-2">
-                <span className="text-sm">
-                  <span className="font-medium">{patient.name}</span>{" "}
-                  <span className="text-muted-foreground">
-                    {patientNumber(patient.number)}
-                  </span>
-                </span>
+              <div className="flex items-center justify-between gap-3 rounded-xl border px-3 py-2">
+                <PatientSummary patient={patient} />
                 <Button
                   type="button"
                   variant="ghost"
@@ -183,7 +188,9 @@ export function AdmitDialog({
                         : "hover:bg-muted"
                     )}
                   >
-                    <span className="text-sm font-medium">{w.name}</span>
+                    <span className="text-sm font-medium">
+                      {unitLabel(w.name)}
+                    </span>
                     <span
                       className={cn(
                         "text-xs",
@@ -200,6 +207,13 @@ export function AdmitDialog({
                 )
               })}
             </div>
+            {childHint && (
+              <p className="text-xs text-muted-foreground">
+                {t("care.admit.childHint", {
+                  ward: unitLabel(childrenWard.name),
+                })}
+              </p>
+            )}
           </Field>
 
           {chosen && (
@@ -262,15 +276,25 @@ export function AdmitDialog({
                   />
                 </Field>
                 <Field label={t("care.admit.stay")}>
-                  <OptionSelect
-                    value={expectedDays}
-                    onChange={setExpectedDays}
-                    placeholder={t("care.admit.stayUnknown")}
-                    options={STAYS.map((d) => ({
-                      value: String(d),
-                      label: t("care.visit.days", { count: d }),
-                    }))}
-                  />
+                  <div className="flex items-center gap-2">
+                    <Input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={365}
+                      className="w-28"
+                      value={expectedDays}
+                      onChange={(e) =>
+                        setExpectedDays(e.target.value.replace(/\D/g, ""))
+                      }
+                      placeholder={t("care.admit.stayUnknown")}
+                    />
+                    <span className="text-sm text-muted-foreground">
+                      {t("care.admit.stayUnit", {
+                        count: Number(expectedDays) || 2,
+                      })}
+                    </span>
+                  </div>
                 </Field>
               </div>
 

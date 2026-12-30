@@ -23,7 +23,7 @@ import { useDoctors } from "@/lib/doctors"
 import { api, errorText } from "@/lib/hms-api"
 import { usePageTitle } from "@/lib/page-title"
 import { cn } from "@/lib/utils"
-import { DEPARTMENTS } from "@/pages/intake/departments"
+import { useDepartmentNames, unitLabel } from "@/lib/departments"
 import type { IntakeEntry } from "@/pages/intake/intake"
 import { IntakeFormDialog } from "@/pages/intake/intake-form-dialog"
 import {
@@ -180,7 +180,7 @@ export function QueuePage() {
           }
           hint={
             figures.longest &&
-            `${figures.longest.ticket} · ${figures.longest.department}`
+            `${figures.longest.ticket} · ${unitLabel(figures.longest.department)}`
           }
           divided
         />
@@ -242,7 +242,7 @@ export function QueuePage() {
               {t("queue.loading")}
             </p>
           ) : shown.length ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(19rem,1fr))] items-start gap-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(22rem,1fr))] items-start gap-4">
               {shown.map((lane) => (
                 <QueueLane
                   key={lane.department}
@@ -415,7 +415,8 @@ function ExpectedRow({
           {entry.patientName}
         </Link>
         <div className="truncate text-xs text-muted-foreground">
-          {entry.department} · {entry.doctorName ?? t("intake.anyDoctor")}
+          {unitLabel(entry.department)} ·{" "}
+          {entry.doctorName ?? t("intake.anyDoctor")}
         </div>
       </div>
       <Button size="sm" variant="outline" disabled={busy} onClick={onCheckIn}>
@@ -489,6 +490,7 @@ function MoveDialog({
   onClose: () => void
   onSave: (department: string) => Promise<boolean>
 }) {
+  const departmentNames = useDepartmentNames()
   const { t } = useTranslation()
   const [department, setDepartment] = useState(entry.department)
   return (
@@ -512,9 +514,9 @@ function MoveDialog({
             <OptionSelect
               value={department}
               onChange={setDepartment}
-              options={DEPARTMENTS.map((name) => ({
+              options={departmentNames.map((name) => ({
                 value: name,
-                label: name,
+                label: unitLabel(name),
               }))}
             />
           </Field>

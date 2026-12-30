@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react"
-import { Link } from "react-router"
+import { Link, useNavigate } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { CirclePlus, Copy, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -17,6 +17,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { DatePicker } from "@/components/date-picker"
+import { OptionSelect } from "@/components/option-select"
 import { ApiError, api, errorText, type Patient } from "@/lib/hms-api"
 import {
   ageOnDate,
@@ -46,6 +48,7 @@ export function EditPatientDialog({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const originalPhone = splitTelephone(patient.phone ?? undefined)
   const [phone, setPhone] = useState<Telephone>(originalPhone)
   const [address, setAddress] = useState(patient.address ?? "")
@@ -59,6 +62,15 @@ export function EditPatientDialog({
       relationship: contact.relationship,
     }))
   )
+  // A patient brought in before anyone knew who they were: their identity
+  // is entered here once known (the name was a placeholder, the date of
+  // birth a guess, so both start empty).
+  const identifying = !!patient.unidentified
+  const [firstName, setFirstName] = useState("")
+  const [middleName, setMiddleName] = useState("")
+  const [lastName, setLastName] = useState("")
+  const [sex, setSex] = useState(patient.sex ?? "")
+  const [dateOfBirth, setDateOfBirth] = useState("")
   const [error, setError] = useState("")
   const [pending, setPending] = useState(false)
   const [duplicate, setDuplicate] = useState<{
@@ -113,12 +125,44 @@ export function EditPatientDialog({
       setError(t("patients.phoneError"))
       return
     }
+    if (identifying && (!firstName.trim() || !lastName.trim() || !sex)) {
+      setError(t("patients.civilian.required"))
+      return
+    }
+    const identity = identifying
+      ? {
+          identified: true,
+          firstName: firstName.trim(),
+          middleName: middleName.trim() || null,
+          lastName: lastName.trim(),
+          gender: sex,
+          dateOfBirth: dateOfBirth || null,
+        }
+      : {}
     // Only the hospital's fields: anything from mms is never sent.
     void save({
+      ...identity,
       phone: phoneEdited ? (fullPhone ?? null) : patient.phone,
       address: address.trim() || null,
       emergencyContacts,
     })
+  }
+
+  // The patient turned out to be already registered: their temporary
+  // record joins the existing one.
+  async function merge(into: Patient) {
+    setPending(true)
+    setError("")
+    try {
+      await api(`patients/${patient.id}/merge`, { intoId: into.id })
+      queryClient.clear()
+      toast.success(t("patients.merge.done", { name: fullName(into) }))
+      onClose()
+      navigate(`/patients/${into.id}`, { replace: true })
+    } catch (cause) {
+      setError(errorText(cause))
+      setPending(false)
+    }
   }
 
   const setContact = (key: number, changes: Partial<Contact>) =>
@@ -130,15 +174,73 @@ export function EditPatientDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{t("patients.edit")}</DialogTitle>
-          <DialogDescription>{t("patients.editIntro")}</DialogDescription>
+          <DialogTitle>
+            {identifying ? t("patients.identify.title") : t("patients.edit")}
+          </DialogTitle>
+          <DialogDescription>
+            {identifying
+              ? t("patients.identify.intro")
+              : patient.militaryId !== undefined
+                ? t("patients.editIntro")
+                : t("patients.editIntroCivilian")}
+          </DialogDescription>
         </DialogHeader>
         <form
           className="flex flex-col gap-5"
           onSubmit={submit}
           onChange={() => setDuplicate(undefined)}
         >
-          <MilitarySummary patient={patient} name={name} />
+          {identifying ? (
+            <section className="flex flex-col gap-3">
+              <h3 className="text-sm font-semibold">
+                {t("patients.civilian.identity")}
+              </h3>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field label={t("patients.field.firstName")} required>
+                  <Input
+                    maxLength={100}
+                    value={firstName}
+                    onChange={(event) => setFirstName(event.target.value)}
+                  />
+                </Field>
+                <Field label={t("patients.field.middleName")}>
+                  <Input
+                    maxLength={100}
+                    value={middleName}
+                    onChange={(event) => setMiddleName(event.target.value)}
+                  />
+                </Field>
+                <Field label={t("patients.field.lastName")} required>
+                  <Input
+                    maxLength={100}
+                    value={lastName}
+                    onChange={(event) => setLastName(event.target.value)}
+                  />
+                </Field>
+                <Field label={t("patients.field.gender")} required>
+                  <OptionSelect
+                    value={sex}
+                    placeholder={t("patients.gender.select")}
+                    options={["Male", "Female"].map((value) => ({
+                      value,
+                      label: t(`patients.gender.${value}`),
+                    }))}
+                    onChange={setSex}
+                  />
+                </Field>
+                <Field label={t("patients.field.dateOfBirth")}>
+                  <DatePicker
+                    range="birth"
+                    clearable
+                    value={dateOfBirth}
+                    onChange={setDateOfBirth}
+                  />
+                </Field>
+              </div>
+            </section>
+          ) : (
+            <MilitarySummary patient={patient} name={name} />
+          )}
 
           <section className="flex flex-col gap-3">
             <h3 className="text-sm font-semibold">
@@ -168,7 +270,7 @@ export function EditPatientDialog({
                     ...contacts,
                     {
                       key: nextKey.current++,
-                      phone: { region: "RW", digits: "" },
+                      phone: { region: "CD", digits: "" },
                       relationship: "",
                     },
                   ])
@@ -236,11 +338,18 @@ export function EditPatientDialog({
                 {t("patients.duplicate.title")}
               </div>
               <p className="text-sm text-muted-foreground">
-                {t("patients.duplicate.body")}
+                {t(
+                  identifying
+                    ? "patients.merge.body"
+                    : "patients.duplicate.body"
+                )}
               </p>
               <ul className="flex flex-col gap-1 text-sm">
                 {duplicate.matches.map((match) => (
-                  <li key={match.id}>
+                  <li
+                    key={match.id}
+                    className="flex flex-wrap items-center justify-between gap-2"
+                  >
                     <Link
                       to={`/patients/${match.id}`}
                       onClick={onClose}
@@ -251,6 +360,16 @@ export function EditPatientDialog({
                       </span>{" "}
                       · {fullName(match)}
                     </Link>
+                    {identifying && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => void merge(match)}
+                      >
+                        {t("patients.merge.action")}
+                      </Button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -319,9 +438,11 @@ function MilitarySummary({
             {patientNumber(patient.number)}
           </p>
         </div>
-        <span className="max-w-40 text-right text-xs text-muted-foreground">
-          {t("roster.lockedHint")}
-        </span>
+        {patient.militaryId !== undefined && (
+          <span className="max-w-40 text-right text-xs text-muted-foreground">
+            {t("roster.lockedHint")}
+          </span>
+        )}
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
         {details.map(([label, value]) => (

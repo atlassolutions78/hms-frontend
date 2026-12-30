@@ -28,12 +28,16 @@ it("sends outside-only prescriptions to billing and queues only supplied items f
     async function finish(prescriptions: typeof outside) {
       const ticket = (await post("queue", {
         patientId,
-        department: "General Consultation",
+        department: "Internal Medicine",
       })) as QueueEntry
       const action = (name: string, body = {}) =>
         post("queue/" + ticket.id + "/" + name, body)
       await action("begin-triage")
-      await action("complete-triage", { pulse: 75, complaint: "Demo" })
+      await action("complete-triage", {
+        pulse: 75,
+        complaint: "Demo",
+        department: "Internal Medicine",
+      })
       await action("call", { doctorId: 118 })
       await action("start")
       await post("visits/" + ticket.id + "/finish", {

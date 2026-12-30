@@ -40,7 +40,7 @@
   "intake.form.pickPatientFirst": "Choose a patient first.",
   "intake.form.changePatient": "Choose another patient",
   "intake.form.bookIntro": "Choose the patient, the department, a doctor if needed and a free time.",
-  "intake.form.walkInIntro": "Add a patient who arrived without a booking to the queue.",
+  "intake.form.walkInIntro": "Check in a patient who arrived without a booking.",
   "intake.appointments.noun": "appointment",
   "intake.appointments.nounPlural": "appointments",
   "intake.status.no-show": "No-show",
@@ -87,5 +87,17 @@
   "intake.status.called": "Called",
   "intake.status.investigations": "Investigations",
   "intake.status.with-doctor": "With doctor",
-  "intake.status.done": "Seen"
+  "intake.status.done": "Seen",
+  "intake.form.sendTo": "Send to",
+  "intake.form.route.triage": "Triage",
+  "intake.form.route.emergency": "Emergency",
+  "intake.form.emergencyHint": "Skips triage. Goes straight to the Emergency Department as urgent, and every doctor on duty sees it.",
+  "intake.form.emergencyReason": "What is wrong",
+  "intake.unknown.title": "Unidentified patient",
+  "intake.unknown.hint": "A temporary record is created. Complete the details once the patient is identified.",
+  "intake.unknown.sex": "Gender",
+  "intake.unknown.age": "Approximate age",
+  "intake.unknown.required": "Enter the patient's gender and approximate age.",
+  "intake.unknown.kind": "Patient",
+  "intake.unknown.registered": "Registered patient"
 }

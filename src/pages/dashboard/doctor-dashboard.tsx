@@ -15,6 +15,7 @@ import {
   type DoctorDashboard,
 } from "./dashboard"
 import { Card, CardLink, Figure, Greeting } from "./parts"
+import { unitLabel } from "@/lib/departments"
 
 /** A doctor's own day: who waits for them, what came back, their ward
  *  patients and the bookings still to come. */
@@ -40,7 +41,7 @@ export function DoctorView({ data }: { data: DoctorDashboard }) {
       <Greeting
         name={data.doctorName ?? auth.user.name}
         line={[
-          data.departments.join(", "),
+          data.departments.map(unitLabel).join(", "),
           data.hours
             ? t("dash.doc.hours", {
                 from: clock(data.hours.from),
@@ -338,10 +339,10 @@ export function DoctorView({ data }: { data: DoctorDashboard }) {
                     <span className="text-xs text-muted-foreground">
                       {s.bed
                         ? t("dash.doc.wardBed", {
-                            ward: s.wardName,
+                            ward: unitLabel(s.wardName),
                             bed: s.bed,
                           })
-                        : s.wardName}
+                        : unitLabel(s.wardName)}
                     </span>
                     <span
                       className={cn(

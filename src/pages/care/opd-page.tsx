@@ -3,7 +3,13 @@ import { InvestigationQueues } from "@/pages/queue/investigation-queues"
 import { useContext, useState } from "react"
 import { Link, useNavigate } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
-import { ArrowRight, BellRing, HeartPulse, Stethoscope } from "lucide-react"
+import {
+  ArrowRight,
+  BellRing,
+  Building2,
+  HeartPulse,
+  Stethoscope,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { ErrorNote } from "@/components/field"
@@ -27,12 +33,16 @@ import { needsTriage } from "./triage"
 import { useWait } from "@/pages/queue/queue-lane"
 import { VitalsChips } from "./care-parts"
 import { VitalsDialog } from "./vitals-dialog"
+import { unitLabel } from "@/lib/departments"
 
 /**
  * /opd: one doctor's day. Who is with them now, who waits next in their
  * departments (urgent first), and who they have seen today. A doctor sees
  * their own day; others pick whose day to look at.
  */
+/** The department picker's "All departments" choice. */
+const ALL = "all"
+
 export function OpdPage() {
   const { t } = useTranslation()
   usePageTitle(t("care.opd.title"))
@@ -47,8 +57,21 @@ export function OpdPage() {
   const onDuty = (doctors.data ?? []).filter((d) => hoursOn(d.schedule, today))
   const own = auth?.user.doctorId
   const [picked, setPicked] = useState<string>()
+  const [department, setDepartment] = useState(ALL)
+  const allDepartments = [
+    ...new Set(
+      (doctors.data ?? []).flatMap((d) => d.schedule?.departments ?? [])
+    ),
+  ].sort()
+  const inDepartment = (doctors.data ?? []).filter(
+    (d) => department === ALL || d.schedule?.departments.includes(department)
+  )
   const doctorId =
-    own ?? Number(picked ?? onDuty[0]?.id ?? doctors.data?.[0]?.id)
+    own ??
+    Number(
+      (inDepartment.some((d) => String(d.id) === picked) && picked) ||
+        (onDuty.find((d) => inDepartment.includes(d)) ?? inDepartment[0])?.id
+    )
   const doctor = doctors.data?.find((d) => d.id === doctorId)
   const departments = doctor?.schedule?.departments ?? []
 
@@ -98,7 +121,11 @@ export function OpdPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-sm text-muted-foreground">
-            {[doctor && departments.join(", "), doctor && t("care.opd.today")]
+            {[
+              doctor && departments.map(unitLabel).join(", "),
+              doctor?.schedule?.services?.map(unitLabel).join(", "),
+              doctor && t("care.opd.today"),
+            ]
               .filter(Boolean)
               .join(" · ")}
           </p>
@@ -111,13 +138,29 @@ export function OpdPage() {
         <div className="flex flex-wrap items-center gap-2">
           {own === undefined && (
             <OptionSelect
+              aria-label={t("care.opd.department")}
+              className="w-64"
+              icon={<Building2 />}
+              value={department}
+              onChange={setDepartment}
+              options={[
+                { value: ALL, label: t("intake.allDepartments") },
+                ...allDepartments.map((d) => ({
+                  value: d,
+                  label: unitLabel(d),
+                })),
+              ]}
+            />
+          )}
+          {own === undefined && (
+            <OptionSelect
               aria-label={t("care.opd.whoseDay")}
               className="w-72"
               icon={<Stethoscope />}
               value={doctor ? String(doctor.id) : ""}
               placeholder={t("care.opd.whoseDay")}
               onChange={setPicked}
-              options={(doctors.data ?? []).map((d) => ({
+              options={inDepartment.map((d) => ({
                 value: String(d.id),
                 label: doctorName(d),
               }))}
@@ -315,7 +358,7 @@ export function OpdPage() {
                     </div>
                     <div className="truncate text-xs text-muted-foreground">
                       {entry.consultation?.diagnoses.find((d) => d.main)
-                        ?.label ?? entry.department}
+                        ?.label ?? unitLabel(entry.department)}
                     </div>
                   </div>
                   {entry.consultation?.outcome && (
@@ -351,7 +394,14 @@ function entryMeta(
   doctorId: number
 ) {
   if (entry.priority === "urgent")
-    return [t("queue.urgent"), entry.urgentReason].filter(Boolean).join(" · ")
+    return [
+      entry.acuity
+        ? t("emergency.levelShort", { level: entry.acuity })
+        : t("queue.urgent"),
+      entry.urgentReason,
+    ]
+      .filter(Boolean)
+      .join(" · ")
   const parts = [
     entry.referredFrom
       ? t("care.opd.referredFrom", { department: entry.referredFrom })

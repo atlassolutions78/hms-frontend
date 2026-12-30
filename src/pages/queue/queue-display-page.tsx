@@ -5,6 +5,7 @@ import { BrandMark } from "@/components/brand-mark"
 import { useDoctors } from "@/lib/doctors"
 import { needsTriage } from "@/pages/care/triage"
 import { buildLanes, timeLabel, useTodayQueue } from "./queue"
+import { unitLabel } from "@/lib/departments"
 
 /** "Friday 18 December", in the app's language. */
 function longDay(language: string, date: Date) {
@@ -125,7 +126,7 @@ export function QueueDisplayPage() {
             className="flex flex-col gap-4 rounded-[1.75rem] border border-white/12 bg-white/6 p-[1.5vw]"
           >
             <div className="text-[clamp(1.1rem,1.3vw,1.6rem)] font-semibold">
-              {lane.department}
+              {unitLabel(lane.department)}
             </div>
             <div>
               <div className="text-[clamp(0.85rem,1vw,1.15rem)] text-sidebar-foreground/70">

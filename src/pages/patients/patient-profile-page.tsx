@@ -17,6 +17,7 @@ import { IntakeFormDialog } from "@/pages/intake/intake-form-dialog"
 import { isActive } from "@/pages/queue/queue"
 import { DeletePatientDialog, useDeletePatient } from "./delete-patient"
 import { EditPatientDialog } from "./edit-patient-dialog"
+import { HealthCard } from "./health-card"
 import { IdCard, ReachCard, RecordCard } from "./patient-card"
 import {
   type HistoryAppointment,
@@ -154,11 +155,45 @@ function PatientDetail({
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <BackButton to="/patients">{t("patients.all")}</BackButton>
-        <Button size="lg" onClick={() => setDialog({ mode: "appointments" })}>
-          <CalendarPlus />
-          {t("patients.profile.bookAppointment")}
-        </Button>
+        {!patient.diedAt && (
+          <Button
+            size="lg"
+            variant="outline"
+            onClick={() => setDialog({ mode: "appointments" })}
+          >
+            <CalendarPlus />
+            {t("patients.profile.bookAppointment")}
+          </Button>
+        )}
       </div>
+
+      {patient.diedAt && (
+        <div className="flex flex-col gap-0.5 rounded-2xl border p-4">
+          <span className="font-semibold">{t("patients.died.title")}</span>
+          <span className="text-sm text-muted-foreground">
+            {t("patients.died.hint", {
+              date: new Intl.DateTimeFormat(undefined, {
+                timeZone: "Africa/Kigali",
+                dateStyle: "medium",
+                timeStyle: "short",
+              }).format(new Date(patient.diedAt)),
+            })}
+          </span>
+        </div>
+      )}
+      {patient.unidentified && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-gold/50 bg-brand-gold/10 p-4">
+          <div className="flex flex-col gap-0.5">
+            <span className="font-semibold">
+              {t("patients.identify.notice")}
+            </span>
+            <span className="text-sm text-muted-foreground">
+              {t("patients.identify.noticeHint")}
+            </span>
+          </div>
+          <Button onClick={onEdit}>{t("patients.identify.complete")}</Button>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-start gap-6">
         <aside className="flex max-w-96 min-w-0 flex-[1_1_340px] flex-col gap-4">
@@ -169,6 +204,7 @@ function PatientDetail({
             onDelete={onDelete}
           />
           <ReachCard patient={patient} onEdit={onEdit} />
+          <HealthCard patientId={patient.id} name={name} />
           {history.data && (
             <RecordCard
               patient={patient}
@@ -188,14 +224,16 @@ function PatientDetail({
           ) : (
             history.data && (
               <>
-                <NowCard
-                  waiting={waiting}
-                  expected={expected}
-                  position={position}
-                  actions={actions}
-                  onTakeOff={setTakingOff}
-                  onWalkIn={() => setDialog({ mode: "queue" })}
-                />
+                {!patient.diedAt && (
+                  <NowCard
+                    waiting={waiting}
+                    expected={expected}
+                    position={position}
+                    actions={actions}
+                    onTakeOff={setTakingOff}
+                    onWalkIn={() => setDialog({ mode: "queue" })}
+                  />
+                )}
                 <CareTimeline
                   upcoming={upcoming}
                   past={past}

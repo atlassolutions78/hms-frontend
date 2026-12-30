@@ -11,10 +11,38 @@
  * real backend instead.
  */
 import type { Patient } from "@/lib/hms-api"
+import {
+  HEALTH_EDITORS,
+  HEALTH_KINDS,
+  type HealthItem,
+  type HealthKind,
+} from "@/lib/health-types"
 import { needsTriage, type Assessment } from "@/pages/care/triage"
-import { departmentCode, EMERGENCY } from "@/pages/intake/departments"
+import {
+  departmentCode,
+  EMERGENCY,
+  rememberCodes,
+  SEED_DEPARTMENTS,
+  TRIAGE,
+  type Department,
+} from "@/pages/intake/departments"
 import { rankLabel, type RosterPerson } from "@/lib/roster"
 import { ageOnDate } from "@/lib/patients"
+import {
+  EQUIPMENT_PREFIX,
+  equipmentOf,
+  isDepartment,
+  isEquipmentGroup,
+  isStore,
+  storesOf,
+  CONDITIONS,
+  PLACES,
+  type Condition,
+  type DepartmentId,
+  type EquipmentGroup,
+  type Place,
+  type StoreId,
+} from "@/lib/stores"
 import {
   MEDICINES,
   SUPPLIES,
@@ -36,6 +64,7 @@ import {
 import {
   DEFAULT_SLOT_MINUTES,
   addDays,
+  doctorSlots,
   hoursOn,
   bookingLength,
   bookingProblem,
@@ -54,6 +83,7 @@ import {
   billingSeed,
   emptyBilling,
   moneyToday,
+  priceAt,
   type BillingData,
   type Ctx as BillingCtx,
 } from "@/lib/mock-billing"
@@ -89,7 +119,7 @@ type Appointment = {
 }
 type Encounter = Assessment & {
   id: string
-  /** Counts from 1 each day in each department: GM-014 is number 14. */
+  /** Counts from 1 each day in each department: IM-014 is number 14. */
   number: number
   ticket: string
   patientId: string
@@ -100,6 +130,13 @@ type Encounter = Assessment & {
   status: QueueStatus
   priority: "normal" | "urgent"
   urgentReason?: string
+  /** Emergency only: how serious, 1 (resuscitation) to 5 (non-urgent),
+   *  as the emergency nurse or doctor grades it. */
+  acuity?: Acuity
+  acuityBy?: string
+  acuityAt?: string
+  /** Every level set, oldest first: who changed it and when. */
+  acuityHistory?: { level: Acuity; by: string; at: string }[]
   /** Set when called: who sees the patient, in which room. */
   doctorId?: number
   calledAt?: string
@@ -113,6 +150,22 @@ type Encounter = Assessment & {
   /** Set when another department's doctor sent the patient here. */
   referredFrom?: string
 }
+type Acuity = 1 | 2 | 3 | 4 | 5
+
+function setAcuity(entry: Encounter, level: Acuity, by: string) {
+  const at = new Date().toISOString()
+  entry.acuity = level
+  entry.acuityBy = by
+  entry.acuityAt = at
+  ;(entry.acuityHistory ??= []).push({ level, by, at })
+}
+
+/** Where a patient stands in line: an emergency's level first (one not
+ *  yet graded sits between levels 2 and 3, to be graded soon). */
+function acuityRank(e: Pick<Encounter, "acuity" | "department">) {
+  return e.acuity ?? (e.department === EMERGENCY ? 2.5 : 9)
+}
+
 type Vitals = {
   takenAt: string
   takenBy: string
@@ -144,11 +197,18 @@ type Consultation = {
     often: string
     days: string
   }[]
-  outcome?: "home" | "follow-up" | "refer" | "admit"
+  outcome?:
+    "home" | "follow-up" | "refer" | "admit" | "theatre" | "transfer" | "died"
   followUpAt?: string
   referTo?: string
   admitWard?: string
   admitReason?: string
+  /** Emergency outcomes: what for, where to, and why. */
+  theatreReason?: string
+  transferTo?: string
+  transferReason?: string
+  deathCause?: string
+  deathAt?: string
 }
 /** A stay in a ward: asked for by a doctor, then given a bed. */
 type Admission = {
@@ -356,11 +416,30 @@ type Rx = {
   givenBy?: string
   returnedAt?: string
 }
-/** A ward's request for gloves, syringes and the like. */
+/** A ward's request for gloves, syringes and the like, to one store. */
+/** Department names for stock history lines, which are stored as text. */
+const DEPARTMENT_NAME: Record<DepartmentId, string> = {
+  emergency: "Emergency",
+  opd: "Outpatients (OPD)",
+  theatre: "Theatre",
+  laboratory: "Laboratory",
+  radiology: "Imaging",
+  pharmacy: "Pharmacy",
+  reception: "Reception",
+  billing: "Billing",
+  administration: "Administration",
+  cleaning: "Cleaning team",
+}
 type SupplyRequest = {
   id: string
+  store: StoreId
+  /** A ward's id, or empty when a department asked. */
   ward: string
+  /** The department that asked, when it isn't a ward. */
+  department?: DepartmentId
   by: string
+  /** The account that asked, so they can follow their requests. */
+  byId?: string
   at: string
   items: { supplyId: string; asked: number; given?: number }[]
   status: "waiting" | "issued" | "declined"
@@ -371,6 +450,8 @@ type SupplyRequest = {
 type Delivery = {
   id: string
   kind: "medicine" | "supply"
+  /** For supplies: the store it went into. */
+  store?: StoreId
   supplier: string
   note: string
   lines: number
@@ -386,11 +467,16 @@ export type Db = BillingData &
     rxs: Rx[]
     supplies: (Supply & { onHand: number })[]
     supplyRequests: SupplyRequest[]
+    equipment: Equipment[]
     deliveries: Delivery[]
     orders: TestOrder[]
     /** The next lab sample number. */
     nextSample: number
     wards: WardRecord[]
+    /** The clinical departments and the services inside each. */
+    departments: Department[]
+    /** Health history lines (allergies, conditions, operations), by patient. */
+    health: Record<string, HealthItem[]>
     /** Beds being cleaned or closed, by "ward:bed". A bed not listed is ready. */
     bedStates: Record<string, BedState>
     patients: Patient[]
@@ -404,6 +490,8 @@ export type Db = BillingData &
      *  Only the dashboard's week chart reads it. */
     pastVisits?: Record<string, number>
     sessionUserId: string | null
+    /** Who the signed-in administrator is acting as, if anyone. */
+    actingAsId?: string | null
   }
 
 /** One demo account per role. Any password of 8+ characters signs in. */
@@ -461,11 +549,39 @@ export const MOCK_STAFF: Staff[] = [
     name: "Yves Ndayisaba",
     role: "management",
   },
+  {
+    id: "u15",
+    email: "stores@hms.test",
+    name: "Josée Uwamahoro",
+    role: "storekeeper",
+    label: "role.storekeeperMedical",
+  },
+  {
+    id: "u16",
+    email: "office@hms.test",
+    name: "Emmanuel Bizimana",
+    role: "storekeeper",
+    label: "role.storekeeperOffice",
+  },
+  {
+    id: "u17",
+    email: "biomedical@hms.test",
+    name: "Didier Mugabo",
+    role: "storekeeper",
+    label: "role.equipMedical",
+  },
+  {
+    id: "u18",
+    email: "logistics@hms.test",
+    name: "Aimée Uwase",
+    role: "storekeeper",
+    label: "role.equipLogistics",
+  },
 ]
 
 const FRONT_DESK = ["administrator", "receptionist", "doctor", "nurse"]
 const STORAGE_KEY = "hms-mock-db"
-const VERSION = 19
+const VERSION = 34
 
 // ── The military roster (mms) ───────────────────────────────────────────────
 
@@ -483,11 +599,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "FEMALE",
     dateOfBirth: "1990-04-12",
     bloodGroup: "O_POSITIVE",
-    phone: "+250788123401",
+    phone: "+243812123401",
     nextOfKin: {
       name: "Patrick Uwimana",
       relationship: "Husband",
-      phone: "+250788555101",
+      phone: "+243812555101",
     },
   },
   {
@@ -501,11 +617,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "1978-11-03",
     bloodGroup: "A_POSITIVE",
-    phone: "+250788123402",
+    phone: "+243812123402",
     nextOfKin: {
       name: "Josiane Mugabo",
       relationship: "Spouse",
-      phone: "+250788555102",
+      phone: "+243812555102",
     },
   },
   {
@@ -519,11 +635,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "FEMALE",
     dateOfBirth: "2002-06-21",
     bloodGroup: "B_POSITIVE",
-    phone: "+250788123403",
+    phone: "+243812123403",
     nextOfKin: {
       name: "Marie Mukamana",
       relationship: "Mother",
-      phone: "+250788555103",
+      phone: "+243812555103",
     },
   },
   {
@@ -537,11 +653,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "1972-02-14",
     bloodGroup: "AB_POSITIVE",
-    phone: "+250788123404",
+    phone: "+243812123404",
     nextOfKin: {
       name: "Grace Niyonzima",
       relationship: "Spouse",
-      phone: "+250788555104",
+      phone: "+243812555104",
     },
   },
   {
@@ -555,11 +671,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "FEMALE",
     dateOfBirth: "1995-09-30",
     bloodGroup: "O_NEGATIVE",
-    phone: "+250788123405",
+    phone: "+243812123405",
     nextOfKin: {
       name: "Eric Mukeshimana",
       relationship: "Brother",
-      phone: "+250788555105",
+      phone: "+243812555105",
     },
   },
   {
@@ -573,11 +689,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "1998-07-08",
     bloodGroup: "A_NEGATIVE",
-    phone: "+250788123407",
+    phone: "+243812123407",
     nextOfKin: {
       name: "Solange Habineza",
       relationship: "Sister",
-      phone: "+250788555106",
+      phone: "+243812555106",
     },
   },
   {
@@ -591,11 +707,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "FEMALE",
     dateOfBirth: "1968-12-01",
     bloodGroup: "B_NEGATIVE",
-    phone: "+250788123408",
+    phone: "+243812123408",
     nextOfKin: {
       name: "Paul Habimana",
       relationship: "Son",
-      phone: "+250788555107",
+      phone: "+243812555107",
     },
   },
   {
@@ -609,11 +725,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "1993-03-17",
     bloodGroup: "O_POSITIVE",
-    phone: "+250788123409",
+    phone: "+243812123409",
     nextOfKin: {
       name: "Jeanne Uwase",
       relationship: "Spouse",
-      phone: "+250788555108",
+      phone: "+243812555108",
     },
   },
   {
@@ -627,11 +743,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "FEMALE",
     dateOfBirth: "1999-01-25",
     bloodGroup: "A_POSITIVE",
-    phone: "+250788123410",
+    phone: "+243812123410",
     nextOfKin: {
       name: "Alphonse Uwase",
       relationship: "Father",
-      phone: "+250788555109",
+      phone: "+243812555109",
     },
   },
   {
@@ -645,11 +761,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "1987-10-09",
     bloodGroup: "B_POSITIVE",
-    phone: "+250788123411",
+    phone: "+243812123411",
     nextOfKin: {
       name: "Diane Nshimiyimana",
       relationship: "Spouse",
-      phone: "+250788555110",
+      phone: "+243812555110",
     },
   },
   {
@@ -663,11 +779,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "FEMALE",
     dateOfBirth: "1983-05-02",
     bloodGroup: "O_POSITIVE",
-    phone: "+250788123412",
+    phone: "+243812123412",
     nextOfKin: {
       name: "Jean Bosco Ndayisaba",
       relationship: "Husband",
-      phone: "+250788555111",
+      phone: "+243812555111",
     },
   },
   {
@@ -681,11 +797,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "2003-08-14",
     bloodGroup: "AB_NEGATIVE",
-    phone: "+250788123413",
+    phone: "+243812123413",
     nextOfKin: {
       name: "Agnes Mugisha",
       relationship: "Mother",
-      phone: "+250788555112",
+      phone: "+243812555112",
     },
   },
   {
@@ -699,11 +815,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "1980-12-19",
     bloodGroup: "A_POSITIVE",
-    phone: "+250788123414",
+    phone: "+243812123414",
     nextOfKin: {
       name: "Vestine Bizimana",
       relationship: "Spouse",
-      phone: "+250788555113",
+      phone: "+243812555113",
     },
   },
   {
@@ -717,11 +833,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "FEMALE",
     dateOfBirth: "1991-11-27",
     bloodGroup: "O_NEGATIVE",
-    phone: "+250788123415",
+    phone: "+243812123415",
     nextOfKin: {
       name: "Kevin Umutoni",
       relationship: "Brother",
-      phone: "+250788555114",
+      phone: "+243812555114",
     },
   },
   {
@@ -735,11 +851,11 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "1966-04-30",
     bloodGroup: "B_POSITIVE",
-    phone: "+250788123416",
+    phone: "+243812123416",
     nextOfKin: {
       name: "Beatrice Hakizimana",
       relationship: "Spouse",
-      phone: "+250788555115",
+      phone: "+243812555115",
     },
   },
   {
@@ -753,7 +869,7 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "1988-06-04",
     bloodGroup: "O_POSITIVE",
-    phone: "+250788123417",
+    phone: "+243812123417",
     speciality: "General practitioner",
   },
   {
@@ -767,7 +883,7 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "1989-09-15",
     bloodGroup: "A_NEGATIVE",
-    phone: "+250788123418",
+    phone: "+243812123418",
     speciality: "General practitioner",
   },
   {
@@ -781,7 +897,7 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "FEMALE",
     dateOfBirth: "1981-03-22",
     bloodGroup: "B_POSITIVE",
-    phone: "+250788123419",
+    phone: "+243812123419",
     speciality: "Paediatrician",
   },
   {
@@ -795,10 +911,40 @@ const ROSTER: Omit<RosterPerson, "patientId">[] = [
     gender: "MALE",
     dateOfBirth: "1994-12-08",
     bloodGroup: "AB_POSITIVE",
-    phone: "+250788123420",
+    phone: "+243812123420",
     speciality: "Surgeon",
   },
 ]
+
+// More doctors, so every department has someone to book with.
+const MORE_DOCTORS: [number, string, string, "MALE" | "FEMALE", string][] = [
+  [120, "Alice Uwera", "MAJOR", "FEMALE", "Internist"],
+  [121, "Joseph Habimana", "CAPTAIN", "MALE", "Orthopaedic surgeon"],
+  [122, "Chantal Ingabire", "MAJOR", "FEMALE", "Gynaecologist"],
+  [123, "Emmanuel Bizimana", "CAPTAIN", "MALE", "Dentist"],
+  [124, "Solange Mukeshimana", "CAPTAIN", "FEMALE", "Ophthalmologist"],
+  [125, "Olivier Kayitare", "LIEUTENANT", "MALE", "Dermatologist"],
+  [126, "Diane Uwamahoro", "MAJOR", "FEMALE", "Neurologist"],
+  [127, "Fabrice Nsengimana", "LIEUTENANT_COLONEL", "MALE", "Oncologist"],
+  [128, "Innocent Ntwari", "MAJOR", "MALE", "Surgeon"],
+  [129, "Josiane Umutoni", "CAPTAIN", "FEMALE", "Pulmonologist"],
+  [130, "Theogene Munyaneza", "CAPTAIN", "MALE", "Emergency physician"],
+  [131, "Ange Iradukunda", "LIEUTENANT", "FEMALE", "General practitioner"],
+  [132, "Yves Rugamba", "CAPTAIN", "MALE", "Nutritionist"],
+]
+for (const [id, name, rank, gender, speciality] of MORE_DOCTORS)
+  ROSTER.push({
+    id,
+    name,
+    rank,
+    serviceNumber: `SN-${String(id * 97).padStart(5, "0")}`,
+    unit: "Medical",
+    serviceStatus: "ACTIVE_DUTY",
+    healthStatus: "FIT",
+    gender,
+    phone: `+2438121234${id - 80}`,
+    speciality,
+  })
 
 // Two already in the list above are doctors too.
 ROSTER.find((r) => r.id === 104)!.speciality = "Cardiologist"
@@ -847,6 +993,16 @@ const SEED_WARDS: WardRecord[] = [
     beds: 12,
     price: 24000,
     nurse: "Claudine Mukarugwiza",
+    open: true,
+  },
+  {
+    id: "icu",
+    name: "Intensive Care Unit (ICU)",
+    where: "Block B, first floor",
+    kind: "mixed",
+    beds: 6,
+    price: 90000,
+    nurse: "Alice Uwera",
     open: true,
   },
 ]
@@ -939,25 +1095,122 @@ const WEEKDAYS_ONLY = (from: string, to: string): Schedule["days"] => ({
   sunday: null,
 })
 
-/** Sample schedules. Lt Patrick Habyarimana has none yet, so he can't be
- *  booked until an admin sets one. */
+/** Weekdays, plus a Saturday morning. */
+const WITH_SATURDAY = (from: string, to: string): Schedule["days"] => ({
+  ...WEEKDAYS_ONLY(from, to),
+  saturday: { from: "08:00", to: "12:00" },
+})
+
+/** Every day of the week, for the emergency team. */
+const EVERY_DAY = (from: string, to: string): Schedule["days"] => ({
+  ...WEEKDAYS_ONLY(from, to),
+  saturday: { from, to },
+  sunday: { from, to },
+})
+
+/** Sample schedules: every department has at least one doctor. */
 function seedSchedules(): Record<number, Schedule> {
   const lunch = { breakFrom: "12:00", breakTo: "13:00" }
+  const doctor = (
+    departments: string[],
+    services: string[],
+    days: Schedule["days"],
+    slotMinutes = DEFAULT_SLOT_MINUTES
+  ): Schedule => ({ departments, services, slotMinutes, ...lunch, days })
   return {
+    119: doctor(
+      ["Surgery"],
+      ["General Surgery", "Orthopedics"],
+      WEEKDAYS_ONLY("08:00", "15:00")
+    ),
+    120: doctor(
+      ["Internal Medicine"],
+      ["Endocrinology", "Nephrology", "Rheumatology"],
+      WITH_SATURDAY("08:00", "16:00")
+    ),
+    121: doctor(
+      ["Surgery"],
+      ["Orthopedics", "Physiotherapy & Rehabilitation"],
+      WITH_SATURDAY("08:00", "16:00")
+    ),
+    122: doctor(
+      ["Gynecology"],
+      ["Gynecology", "Obstetrics & Maternity"],
+      WITH_SATURDAY("08:00", "16:00")
+    ),
+    123: doctor(
+      ["Surgery"],
+      ["Dentistry"],
+      WITH_SATURDAY("08:00", "16:00"),
+      30
+    ),
+    124: doctor(
+      ["Surgery"],
+      ["Ophthalmology", "ENT (Ear, Nose & Throat)"],
+      WITH_SATURDAY("08:00", "16:00")
+    ),
+    125: doctor(
+      ["Internal Medicine"],
+      ["Dermatology", "Infectious Diseases", "Preventive Medicine"],
+      WITH_SATURDAY("08:00", "16:00")
+    ),
+    126: doctor(
+      ["Internal Medicine"],
+      ["Neurology", "Psychiatry"],
+      WITH_SATURDAY("08:00", "16:00"),
+      30
+    ),
+    127: doctor(
+      ["Internal Medicine"],
+      ["Gastroenterology", "Hematology", "Oncology"],
+      WITH_SATURDAY("08:00", "16:00")
+    ),
+    128: doctor(
+      ["Surgery"],
+      ["General Surgery", "Urology", "Neurosurgery"],
+      WITH_SATURDAY("08:00", "16:00")
+    ),
+    129: doctor(
+      ["Internal Medicine"],
+      ["Pulmonology", "Cardiology"],
+      WITH_SATURDAY("08:00", "16:00")
+    ),
+    130: doctor(
+      ["Emergency Department"],
+      ["Resuscitation", "Trauma Care", "Minor Procedures & Wound Care"],
+      EVERY_DAY("07:00", "19:00")
+    ),
+    131: doctor(
+      ["Emergency Department", "Internal Medicine"],
+      ["Medical Emergencies", "Short-stay Observation", "General Consultation"],
+      EVERY_DAY("08:00", "17:00")
+    ),
+    132: doctor(
+      ["Pediatrics", "Internal Medicine"],
+      [
+        "Child Malnutrition",
+        "Under-five Clinic (Growth & Vaccination)",
+        "Nutrition & Dietetics",
+      ],
+      WITH_SATURDAY("08:00", "16:00")
+    ),
     109: {
-      departments: ["General Medicine"],
+      departments: ["Internal Medicine"],
+      services: ["General Medicine"],
       slotMinutes: DEFAULT_SLOT_MINUTES,
       ...lunch,
       days: WEEKDAYS_ONLY("08:00", "16:00"),
     },
     116: {
-      departments: ["General Medicine"],
+      departments: ["Internal Medicine"],
+      services: ["General Medicine"],
       slotMinutes: DEFAULT_SLOT_MINUTES,
       ...lunch,
-      days: WEEKDAYS_ONLY("09:00", "17:00"),
+      days: WITH_SATURDAY("09:00", "17:00"),
     },
     117: {
-      departments: ["General Medicine"],
+      departments: ["Internal Medicine"],
+      services: ["General Medicine"],
       slotMinutes: DEFAULT_SLOT_MINUTES,
       days: {
         ...WEEKDAYS_ONLY("08:00", "12:00"),
@@ -966,7 +1219,8 @@ function seedSchedules(): Record<number, Schedule> {
       },
     },
     104: {
-      departments: ["Cardiology"],
+      departments: ["Internal Medicine"],
+      services: ["Cardiology"],
       slotMinutes: 30,
       days: {
         ...WEEKDAYS_ONLY("09:00", "13:00"),
@@ -976,12 +1230,107 @@ function seedSchedules(): Record<number, Schedule> {
       },
     },
     118: {
-      departments: ["Pediatrics", "General Medicine", "General Consultation"],
+      departments: ["Pediatrics", "Internal Medicine"],
+      services: [
+        "General Pediatrics",
+        "Neonatology",
+        "Sickle Cell Clinic",
+        "General Medicine",
+      ],
       slotMinutes: DEFAULT_SLOT_MINUTES,
       ...lunch,
       days: WEEKDAYS_ONLY("08:00", "14:00"),
     },
   }
+}
+
+/** Why people book, by department; anything else is a general visit. */
+const BOOKING_REASONS: Record<string, string[]> = {
+  "Internal Medicine": [
+    "Blood pressure review",
+    "Diabetes follow-up",
+    "Chest pain follow-up",
+  ],
+  Gynecology: ["Antenatal visit", "Ultrasound", "Family planning"],
+  Surgery: ["Wound review", "Fracture follow-up", "Pre-operation check"],
+  Pediatrics: ["Vaccination", "Fever", "Growth check"],
+  "Emergency Department": ["Injury review", "Wound dressing"],
+}
+const GENERAL_REASONS = [
+  "Follow-up",
+  "New complaint",
+  "Results review",
+  "Check-up",
+]
+
+/** Bookings over the last six days and the next six, so the calendar looks
+ *  lived in, while every doctor keeps most of their slots free to book. */
+function weekBookings(
+  patientIds: string[],
+  schedules: Record<number, Schedule>,
+  existing: Appointment[]
+): Appointment[] {
+  // A fixed sequence, so the same data comes back after every reset.
+  let state = 20261222
+  const random = () => {
+    state = (state * 1103515245 + 12345) % 2147483648
+    return state / 2147483648
+  }
+  const pick = <T>(list: T[]) => list[Math.floor(random() * list.length)]
+  const today = kigaliDate(new Date())
+  const soon = kigaliMinutes(new Date()) + 30
+  const taken = new Set(existing.map((a) => `${a.doctorId}@${a.startsAt}`))
+  const booked = new Set(
+    existing.map((a) => `${a.patientId}@${kigaliDate(a.startsAt)}`)
+  )
+  const out: Appointment[] = []
+  for (let offset = -6; offset <= 6; offset++) {
+    const date = addDays(today, offset)
+    // Past days were fuller; the coming days fill up as they get closer.
+    const share = offset < 0 ? 0.11 : Math.max(0.05, 0.13 - offset * 0.012)
+    for (const [key, schedule] of Object.entries(schedules)) {
+      const doctorId = Number(key)
+      for (const start of doctorSlots(schedule, date)) {
+        // Today's queue is set up by hand; only book what is still to come.
+        if (offset === 0 && start < soon) continue
+        if (random() >= share) continue
+        const startsAt = kigaliIso(date, start)
+        if (taken.has(`${doctorId}@${startsAt}`)) continue
+        // No patient booked on two days in a row.
+        const near = (id: string) =>
+          [-1, 0, 1].some((d) => booked.has(`${id}@${addDays(date, d)}`))
+        let patientId = ""
+        for (let tries = 0; tries < 8 && !patientId; tries++) {
+          const candidate = pick(patientIds)
+          if (!near(candidate)) patientId = candidate
+        }
+        if (!patientId) continue
+        taken.add(`${doctorId}@${startsAt}`)
+        booked.add(`${patientId}@${date}`)
+        const department = pick(schedule.departments)
+        const roll = random()
+        out.push({
+          id: `w${out.length + 1}`,
+          patientId,
+          department,
+          doctorId,
+          reason: pick(BOOKING_REASONS[department] ?? GENERAL_REASONS),
+          startsAt,
+          status:
+            offset < 0
+              ? roll < 0.8
+                ? "checked-in"
+                : roll < 0.92
+                  ? "no-show"
+                  : "cancelled"
+              : roll < 0.93
+                ? "scheduled"
+                : "cancelled",
+        })
+      }
+    }
+  }
+  return out
 }
 
 /** The ward's dose times for "how often" as the doctor wrote it. */
@@ -1362,7 +1711,7 @@ function pharmacySeed(
       itemId: b.medicineId,
       change: b.left,
       kind: "delivery" as const,
-      text: "RMS Ltd · DN 48812",
+      text: "KEMSA · DN 48812",
       batchNo: b.batchNo,
       by: PM,
       at: b.receivedAt,
@@ -1573,6 +1922,19 @@ function pharmacySeed(
         "giving-set": 0,
         "catheter-16": 22,
         tape: 55,
+        bleach: 26,
+        soap: 15,
+        "floor-cleaner": 0,
+        "bin-bags": 34,
+        mop: 12,
+        broom: 9,
+        bucket: 4,
+        "paper-a4": 41,
+        pens: 3,
+        register: 18,
+        binder: 22,
+        toner: 5,
+        forms: 12,
       }[s.id] ?? 0,
   }))
   const weekly: Record<string, number> = {
@@ -1583,6 +1945,19 @@ function pharmacySeed(
     "giving-set": 25,
     "catheter-16": 3,
     tape: 14,
+    bleach: 18,
+    soap: 4,
+    "floor-cleaner": 6,
+    "bin-bags": 10,
+    mop: 3,
+    broom: 1,
+    bucket: 2,
+    "paper-a4": 12,
+    pens: 2,
+    register: 3,
+    binder: 4,
+    toner: 1,
+    forms: 9,
   }
   for (const s of supplies)
     for (const [days, share] of [
@@ -1600,14 +1975,18 @@ function pharmacySeed(
       })
   const request = (
     id: string,
-    ward: string,
+    from: string,
     by: string,
     minutes: number,
-    items: [string, number][]
+    items: [string, number][],
+    byId?: string
   ): SupplyRequest => ({
     id,
-    ward,
+    store: SUPPLIES.find((x) => x.id === items[0][0])!.store,
+    ward: isDepartment(from) ? "" : from,
+    department: isDepartment(from) ? from : undefined,
     by,
+    byId,
     at: ago(minutes),
     status: "waiting",
     items: items.map(([supplyId, asked]) => ({ supplyId, asked })),
@@ -1631,6 +2010,61 @@ function pharmacySeed(
       ["cannula-20", 20],
       ["giving-set", 8],
     ]),
+    request("r5", "medical", "Alice Mukeshimana", 74, [
+      ["bleach", 6],
+      ["floor-cleaner", 2],
+      ["bin-bags", 4],
+    ]),
+    request("r6", "maternity", "Rose Mukamurenzi", 39, [
+      ["soap", 2],
+      ["mop", 2],
+    ]),
+    request("r7", "surgical", "Alice Uwera", 95, [
+      ["register", 2],
+      ["pens", 1],
+      ["forms", 5],
+    ]),
+    request("r8", "children", "Claudine Mukarugwiza", 22, [
+      ["paper-a4", 4],
+      ["toner", 1],
+    ]),
+    request(
+      "r9",
+      "laboratory",
+      "Diane Iradukunda",
+      64,
+      [
+        ["gloves-m", 5],
+        ["syringe-5", 50],
+      ],
+      "u5"
+    ),
+    request("r10", "emergency", "Olivier Habineza", 31, [
+      ["gauze", 10],
+      ["cannula-20", 25],
+      ["gloves-m", 6],
+    ]),
+    request(
+      "r11",
+      "reception",
+      "Eric Habimana",
+      48,
+      [
+        ["forms", 10],
+        ["register", 2],
+        ["paper-a4", 3],
+      ],
+      "u2"
+    ),
+    request("r12", "billing", "Vestine Bizimana", 12, [
+      ["toner", 1],
+      ["pens", 2],
+    ]),
+    request("r13", "cleaning", "Solange Habineza", 57, [
+      ["bleach", 10],
+      ["soap", 6],
+      ["bin-bags", 8],
+    ]),
   ]
   return {
     medicines: MEDICINES.map((m) => ({ ...m })),
@@ -1639,11 +2073,12 @@ function pharmacySeed(
     rxs,
     supplies,
     supplyRequests,
+    equipment: seedEquipment(),
     deliveries: [
       {
         id: "d1",
         kind: "medicine" as const,
-        supplier: "rms",
+        supplier: "kemsa",
         note: "DN 48812",
         lines: 18,
         at: daysAgo(4),
@@ -1706,6 +2141,56 @@ function seed(): Db {
     ["Vestine", "Bizimana", "Female", "1967-05-21"],
     ["Paul", "Habimana", "Male", "1993-12-15"],
   ]
+  // More people, so a week of bookings isn't the same few names.
+  const firstNames = [
+    ["Aimable", "Male"],
+    ["Béatrice", "Female"],
+    ["Claude", "Male"],
+    ["Denise", "Female"],
+    ["Elie", "Male"],
+    ["Francine", "Female"],
+    ["Gilbert", "Male"],
+    ["Honorine", "Female"],
+    ["Isaac", "Male"],
+    ["Jeanne", "Female"],
+    ["Kizito", "Male"],
+    ["Laetitia", "Female"],
+    ["Moïse", "Male"],
+    ["Nadine", "Female"],
+    ["Oscar", "Male"],
+    ["Pascaline", "Female"],
+    ["Robert", "Male"],
+    ["Sandrine", "Female"],
+    ["Thierry", "Male"],
+    ["Valentine", "Female"],
+  ] as const
+  const lastNames = [
+    "Mutabazi",
+    "Uwase",
+    "Nshuti",
+    "Kabera",
+    "Murekatete",
+    "Hakizimana",
+    "Mukamurenzi",
+    "Twagirayezu",
+    "Nyiraneza",
+    "Rukundo",
+    "Kamanzi",
+    "Uwimbabazi",
+    "Ndikumana",
+    "Kalisa",
+    "Mahoro",
+  ]
+  for (let i = 0; i < 60; i++) {
+    const [firstName, sex] = firstNames[i % firstNames.length]
+    const year = 1960 + ((i * 7) % 60)
+    civilians.push([
+      firstName,
+      lastNames[(i * 4) % lastNames.length],
+      sex,
+      `${year}-${String((i % 12) + 1).padStart(2, "0")}-${String((i % 27) + 1).padStart(2, "0")}`,
+    ])
+  }
   for (const [firstName, lastName, sex, dateOfBirth] of civilians) {
     const number = patients.length + 1
     patients.push({
@@ -1715,6 +2200,7 @@ function seed(): Db {
       lastName,
       sex,
       dateOfBirth,
+      phone: `+24381${String(3100000 + number * 7919).slice(-7)}`,
       createdAt: daysAgo(10 + number),
     })
   }
@@ -1722,7 +2208,7 @@ function seed(): Db {
     {
       id: "a1",
       patientId: "p1",
-      department: "General Medicine",
+      department: "Internal Medicine",
       doctorId: 109,
       reason: "Follow-up",
       startsAt: onDay(0, "08:00"),
@@ -1731,7 +2217,7 @@ function seed(): Db {
     {
       id: "a2",
       patientId: "p5",
-      department: "General Medicine",
+      department: "Internal Medicine",
       reason: "Headaches",
       startsAt: onDay(0, "08:20"),
       status: "scheduled",
@@ -1739,7 +2225,7 @@ function seed(): Db {
     {
       id: "a3",
       patientId: "p3",
-      department: "General Medicine",
+      department: "Internal Medicine",
       doctorId: 116,
       startsAt: onDay(0, "09:00"),
       status: "scheduled",
@@ -1747,7 +2233,7 @@ function seed(): Db {
     {
       id: "a4",
       patientId: "p2",
-      department: "General Medicine",
+      department: "Internal Medicine",
       doctorId: 109,
       reason: "Cough",
       startsAt: onDay(0, "10:20"),
@@ -1756,14 +2242,14 @@ function seed(): Db {
     {
       id: "a5",
       patientId: "p7",
-      department: "General Medicine",
+      department: "Internal Medicine",
       startsAt: onDay(0, "10:40"),
       status: "scheduled",
     },
     {
       id: "a6",
       patientId: "p6",
-      department: "General Medicine",
+      department: "Internal Medicine",
       doctorId: 117,
       startsAt: onDay(0, "11:00"),
       status: "cancelled",
@@ -1771,7 +2257,7 @@ function seed(): Db {
     {
       id: "a7",
       patientId: "p1",
-      department: "General Medicine",
+      department: "Internal Medicine",
       doctorId: 109,
       reason: "Lab results",
       startsAt: onDay(0, "14:00"),
@@ -1780,7 +2266,7 @@ function seed(): Db {
     {
       id: "a8",
       patientId: "p1",
-      department: "Cardiology",
+      department: "Internal Medicine",
       doctorId: 104,
       reason: "Blood pressure review",
       startsAt: onDay(1, "09:30"),
@@ -1797,7 +2283,7 @@ function seed(): Db {
     {
       id: "a10",
       patientId: "p2",
-      department: "General Medicine",
+      department: "Internal Medicine",
       doctorId: 109,
       reason: "Cough",
       startsAt: onDay(-3, "10:00"),
@@ -1807,12 +2293,19 @@ function seed(): Db {
       // Never came: becomes a no-show when the data loads.
       id: "a11",
       patientId: "p5",
-      department: "General Medicine",
+      department: "Internal Medicine",
       doctorId: 116,
       startsAt: onDay(-1, "14:00"),
       status: "scheduled",
     },
   ]
+  appointments.push(
+    ...weekBookings(
+      patients.map((p) => p.id),
+      seedSchedules(),
+      appointments
+    )
+  )
   // Today's queue, timed from now so the waits look real.
   const ago = (minutes: number) =>
     new Date(Date.now() - minutes * 60_000).toISOString()
@@ -1835,7 +2328,7 @@ function seed(): Db {
     ...more,
   })
   const encounters: Encounter[] = [
-    visit("e3", "p1", "General Medicine", ago(190), "done", {
+    visit("e3", "p1", "Internal Medicine", ago(190), "done", {
       appointmentId: "a1",
       doctorId: 109,
       calledAt: ago(170),
@@ -1865,7 +2358,7 @@ function seed(): Db {
         outcome: "home",
       },
     }),
-    visit("e10", "p4", "General Consultation", ago(160), "done", {
+    visit("e10", "p4", "Internal Medicine", ago(160), "done", {
       doctorId: 118,
       calledAt: ago(140),
       startedAt: ago(138),
@@ -1895,17 +2388,18 @@ function seed(): Db {
         followUpAt: onDay(28, "09:00"),
       },
     }),
-    visit("e5", "p8", "General Medicine", ago(70), "with-doctor", {
+    visit("e5", "p8", "Internal Medicine", ago(70), "with-doctor", {
       doctorId: 109,
       calledAt: ago(14),
       startedAt: ago(12),
     }),
-    visit("e1", "p6", "General Consultation", ago(48), "waiting"),
-    visit("e6", "p9", "General Medicine", ago(40), "called", {
+    visit("e1", "p6", TRIAGE, ago(48), "waiting"),
+    visit("e6", "p9", "Internal Medicine", ago(40), "called", {
       doctorId: 116,
       calledAt: ago(2),
     }),
-    visit("e2", "p7", "General Medicine", ago(35), "waiting", {
+    // Triaged and sent to Internal Medicine: waiting for the doctor.
+    visit("e2", "p7", "Internal Medicine", ago(35), "waiting", {
       vitals: nurseVitals(ago(25), {
         systolic: 138,
         diastolic: 86,
@@ -1918,9 +2412,9 @@ function seed(): Db {
         note: "Right knee swollen.",
       }),
     }),
-    visit("e9", "p12", "Pediatrics", ago(20), "waiting"),
-    visit("e8", "p11", "General Medicine", ago(9), "waiting"),
-    visit("e7", "p10", "General Medicine", ago(6), "waiting", {
+    visit("e9", "p12", TRIAGE, ago(20), "waiting"),
+    visit("e8", "p11", TRIAGE, ago(9), "waiting"),
+    visit("e7", "p10", TRIAGE, ago(6), "waiting", {
       priority: "urgent",
       urgentReason: "Chest pain since this morning",
       vitals: nurseVitals(ago(4), {
@@ -1932,11 +2426,11 @@ function seed(): Db {
         pain: 7,
       }),
     }),
-    visit("e4", "p2", "General Medicine", daysAgo(3, 10), "cancelled", {
+    visit("e4", "p2", "Internal Medicine", daysAgo(3, 10), "cancelled", {
       appointmentId: "a10",
     }),
     // Seen today, their medicines now at the pharmacy.
-    visit("e11", "p3", "General Medicine", ago(85), "done", {
+    visit("e11", "p3", "Internal Medicine", ago(85), "done", {
       doctorId: 116,
       calledAt: ago(55),
       startedAt: ago(52),
@@ -1979,7 +2473,7 @@ function seed(): Db {
         outcome: "home",
       },
     }),
-    visit("e12", "p5", "General Consultation", ago(50), "done", {
+    visit("e12", "p5", "Internal Medicine", ago(50), "done", {
       doctorId: 118,
       calledAt: ago(30),
       startedAt: ago(28),
@@ -2007,7 +2501,7 @@ function seed(): Db {
         followUpAt: onDay(14, "09:00"),
       },
     }),
-    visit("e13", "p12", "General Medicine", ago(70), "done", {
+    visit("e13", "p12", "Internal Medicine", ago(70), "done", {
       doctorId: 109,
       calledAt: ago(50),
       startedAt: ago(48),
@@ -2027,7 +2521,7 @@ function seed(): Db {
         outcome: "home",
       },
     }),
-    visit("e14", "p13", "General Medicine", ago(320), "done", {
+    visit("e14", "p13", "Internal Medicine", ago(320), "done", {
       doctorId: 116,
       calledAt: ago(300),
       startedAt: ago(298),
@@ -2055,6 +2549,13 @@ function seed(): Db {
       },
     }),
   ]
+  // e2 went through triage already, so they wait for the doctor.
+  const triaged = encounters.find((e) => e.id === "e2")!
+  triaged.triage = {
+    complaint: "Right knee pain and swelling",
+    readings: triaged.vitals!,
+    priority: "normal",
+  }
   // Tickets in the order people arrived, counting per day and department.
   const counts = new Map<string, number>()
   for (const e of [...encounters].sort((a, b) =>
@@ -2375,6 +2876,11 @@ function seed(): Db {
     orders,
     nextSample: 157,
     wards: SEED_WARDS.map((w) => ({ ...w })),
+    departments: SEED_DEPARTMENTS.map((d) => ({
+      ...d,
+      services: [...d.services],
+    })),
+    health: seedHealth(patients, ago),
     bedStates: {
       "medical:10": {
         state: "cleaning",
@@ -2424,7 +2930,10 @@ function seed(): Db {
 function load(): Db {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null")
-    if (saved?.version === VERSION) return saved as Db
+    if (saved?.version === VERSION) {
+      rememberCodes((saved as Db).departments)
+      return saved as Db
+    }
   } catch {
     // unreadable: start again from the sample data
   }
@@ -2489,6 +2998,141 @@ function adminCtx(db: Db): AdminCtx {
   }
 }
 
+/** Roles that read the whole health history; the rest see allergies only. */
+const HEALTH_READERS = ["administrator", "doctor", "nurse", "pharmacist"]
+
+/** GET, POST and DELETE on a patient's health history. */
+function healthRoute(
+  db: Db,
+  patient: Patient,
+  method: string,
+  input: Record<string, unknown>,
+  itemId?: string
+) {
+  const list = (db.health[patient.id] ??= [])
+  if (method === "GET") {
+    const me = signedIn(db)
+    return HEALTH_READERS.includes(me.role)
+      ? list
+      : list.filter((h) => h.kind === "allergy")
+  }
+  const me = signedIn(db, [...HEALTH_EDITORS])
+  if (method === "DELETE") {
+    const item = list.find((h) => h.id === itemId)
+    if (!item) return fail(404, "Already removed.")
+    db.health[patient.id] = list.filter((h) => h !== item)
+    persist(db)
+    return {}
+  }
+  if (method !== "POST") return fail(405, "Not allowed.")
+  const kind = String(input.kind ?? "") as HealthKind
+  if (!HEALTH_KINDS.includes(kind)) return fail(400, "Pick what this is.")
+  const name = String(input.name ?? "").trim()
+  if (!name) return fail(400, "Enter a name.")
+  if (
+    list.some(
+      (h) => h.kind === kind && h.name.toLowerCase() === name.toLowerCase()
+    )
+  )
+    return fail(409, "This is already on the list.")
+  const note = String(input.note ?? "").trim() || undefined
+  const item: HealthItem = {
+    id: newId(),
+    kind,
+    name,
+    note,
+    by: me.name,
+    at: new Date().toISOString(),
+    source: "hms",
+    serviceNumber: patient.serviceNumber,
+  }
+  list.push(item)
+  persist(db)
+  return item
+}
+
+/** A few sample lines so the history isn't empty in the demo. */
+function seedHealth(patients: Patient[], ago: (minutes: number) => string) {
+  const line = (
+    patient: Patient | undefined,
+    kind: HealthKind,
+    name: string,
+    note: string | undefined,
+    by: string,
+    days: number
+  ): [string, HealthItem] | undefined =>
+    patient && [
+      patient.id,
+      {
+        id: `h-${patient.id}-${name.toLowerCase().replace(/\W+/g, "-")}`,
+        kind,
+        name,
+        note,
+        by,
+        at: ago(days * 24 * 60),
+        source: "hms",
+        serviceNumber: patient.serviceNumber,
+      },
+    ]
+  const p = (id: string) => patients.find((x) => x.id === id)
+  const lines = [
+    line(p("p1"), "allergy", "Penicillin", "Skin rash", "Alice Uwera", 400),
+    line(
+      p("p1"),
+      "condition",
+      "Hypertension",
+      "Since 2021",
+      "Grace Mukamana",
+      300
+    ),
+    line(
+      p("p1"),
+      "operation",
+      "Appendix removed",
+      "2016",
+      "Grace Mukamana",
+      300
+    ),
+    line(p("p2"), "condition", "Asthma", "Since childhood", "Alice Uwera", 200),
+    line(
+      p("p2"),
+      "operation",
+      "Left knee repair",
+      "2022, after a training injury",
+      "Grace Mukamana",
+      200
+    ),
+    line(
+      p("p3"),
+      "allergy",
+      "Sulfa drugs (cotrimoxazole)",
+      "Swelling of the face",
+      "Alice Uwera",
+      120
+    ),
+    line(
+      p("p3"),
+      "condition",
+      "Type 2 diabetes",
+      "Since 2019",
+      "Grace Mukamana",
+      120
+    ),
+    line(p("p18"), "allergy", "Aspirin", "Stomach bleeding", "Alice Uwera", 90),
+    line(
+      p("p18"),
+      "condition",
+      "Sickle cell disease",
+      undefined,
+      "Grace Mukamana",
+      90
+    ),
+  ]
+  const health: Record<string, HealthItem[]> = {}
+  for (const entry of lines) if (entry) (health[entry[0]] ??= []).push(entry[1])
+  return health
+}
+
 function findPatient(db: Db, id: string) {
   return db.patients.find((p) => p.id === id) ?? fail(404, "Patient not found.")
 }
@@ -2496,6 +3140,10 @@ function findPatient(db: Db, id: string) {
 type PatientInput = Partial<Patient> & {
   gender?: string | null
   confirmDuplicate?: boolean
+  /** Quick registration: an age guessed at the door. */
+  approximateAge?: number
+  /** Completing an unidentified patient's details. */
+  identified?: boolean
 }
 
 function duplicates(db: Db, input: PatientInput, ignoreId?: string) {
@@ -2527,6 +3175,8 @@ function applyPatient(target: Patient, input: PatientInput) {
     "phone",
     "emergencyContact",
     "emergencyContacts",
+    "identificationNumber",
+    "bloodGroup",
   ] as const
   const record = target as Record<string, unknown>
   for (const field of fields) {
@@ -2593,7 +3243,7 @@ function markNoShows(db: Db) {
   return changed
 }
 
-/** "GM-014". */
+/** "IM-014". */
 function ticketOf(department: string, number: number) {
   return `${departmentCode(department)}-${String(number).padStart(3, "0")}`
 }
@@ -2650,16 +3300,19 @@ function encounterView(db: Db, e: Encounter) {
   }
 }
 
-/** The next ticket number in a department today. */
+/** The next ticket number for a department's letters today. Counted by
+ *  ticket, so a walk-in the nurse moves on from Triage doesn't take a
+ *  number from the department it joins. */
 function nextNumber(db: Db, department: string) {
   const today = kigaliDate(new Date())
+  const letters = `${departmentCode(department)}-`
   return (
     Math.max(
       0,
       ...db.encounters
         .filter(
           (e) =>
-            e.department === department && kigaliDate(e.arrivedAt) === today
+            e.ticket.startsWith(letters) && kigaliDate(e.arrivedAt) === today
         )
         .map((e) => e.number)
     ) + 1
@@ -3016,7 +3669,156 @@ function stayView(db: Db, a: Admission) {
 
 // ── Pharmacy ────────────────────────────────────────────────────────────────
 
+// ── Equipment ───────────────────────────────────────────────────────────────
+
+/** A piece of equipment, tracked one by one. */
+type Equipment = {
+  id: string
+  code: string
+  group: EquipmentGroup
+  name: string
+  serial?: string
+  place: Place
+  condition: Condition
+  /** When the condition last changed, and who changed it. */
+  changedAt: string
+  changedBy: string
+  addedAt: string
+}
+
+/** [group, name, serial, place, condition] for the demo hospital. */
+const SEED_EQUIPMENT: [EquipmentGroup, string, string, Place, Condition][] = [
+  ["medical", "Blood pressure monitor", "OM-HEM7120-0441", "opd", "working"],
+  [
+    "medical",
+    "Blood pressure monitor",
+    "OM-HEM7120-0452",
+    "medicalWard",
+    "working",
+  ],
+  [
+    "medical",
+    "Blood pressure monitor",
+    "OM-HEM7120-0460",
+    "emergency",
+    "repair",
+  ],
+  ["medical", "Stethoscope", "LT-CL3-2210", "opd", "working"],
+  ["medical", "Stethoscope", "LT-CL3-2214", "children", "working"],
+  ["medical", "Digital thermometer", "BR-T15-8811", "maternity", "working"],
+  ["medical", "Pulse oximeter", "NO-PO60-3021", "emergency", "working"],
+  ["medical", "Pulse oximeter", "NO-PO60-3025", "surgicalWard", "out"],
+  ["medical", "Glucometer", "AC-GUIDE-7710", "medicalWard", "working"],
+  ["medical", "Patient monitor", "MI-IMEC12-4401", "icu", "working"],
+  ["medical", "Patient monitor", "MI-IMEC12-4402", "icu", "working"],
+  ["medical", "Infusion pump", "BB-INF-5501", "icu", "repair"],
+  ["medical", "Patient monitor", "MI-IMEC12-4403", "store", "working"],
+  ["medical", "Pulse oximeter", "NO-PO60-3030", "store", "working"],
+  [
+    "machines",
+    "Ultrasound scanner",
+    "GE-LOGIQ-E10-1182",
+    "radiology",
+    "working",
+  ],
+  ["machines", "ECG machine (12-lead)", "SC-AT102-5531", "emergency", "repair"],
+  ["machines", "Ventilator", "DR-SAV300-0921", "theatre", "working"],
+  ["machines", "Ventilator", "DR-SAV300-0934", "icu", "working"],
+  ["machines", "Surgical suction pump", "AT-SP900-4410", "theatre", "working"],
+  ["machines", "Centrifuge", "HE-EBA200-7782", "laboratory", "working"],
+  ["machines", "Haematology analyser", "SY-XN350-1104", "laboratory", "out"],
+  ["machines", "X-ray unit", "SI-MULTIX-0098", "radiology", "working"],
+  ["furniture", "Hospital bed", "", "medicalWard", "working"],
+  ["furniture", "Hospital bed", "", "medicalWard", "repair"],
+  ["furniture", "Hospital bed", "", "surgicalWard", "working"],
+  ["furniture", "Examination table", "", "opd", "working"],
+  ["furniture", "Stretcher", "", "emergency", "working"],
+  ["furniture", "Wheelchair", "", "reception", "working"],
+  ["furniture", "Wheelchair", "", "emergency", "out"],
+  ["furniture", "Medicine cabinet", "", "pharmacy", "working"],
+  ["power", "Generator 100 kVA", "PK-100KVA-2290", "powerHouse", "working"],
+  ["power", "UPS 10 kVA", "AP-SRT10K-5512", "theatre", "working"],
+  ["power", "UPS 3 kVA", "AP-SRT3K-1180", "laboratory", "repair"],
+  ["power", "Voltage stabiliser", "ST-SVC5K-0331", "radiology", "working"],
+  [
+    "power",
+    "Solar panel array (12 panels)",
+    "JA-540W-ARR1",
+    "powerHouse",
+    "working",
+  ],
+  ["it", "Desktop computer", "HP-PD400-8812", "reception", "working"],
+  ["it", "Desktop computer", "HP-PD400-8813", "pharmacy", "working"],
+  ["it", "Laptop", "DL-LAT5440-2201", "office", "working"],
+  ["it", "Laser printer", "HP-M404-3391", "reception", "repair"],
+  ["it", "Scanner", "CN-LIDE300-1120", "office", "working"],
+  ["it", "Handheld radio", "MT-DP1400-0711", "emergency", "working"],
+  ["it", "Desk phone", "YL-T31-4401", "opd", "out"],
+  [
+    "transport",
+    "Ambulance (Toyota Land Cruiser)",
+    "4127AB01",
+    "garage",
+    "working",
+  ],
+  ["transport", "Ambulance (Toyota Hiace)", "9083BA01", "garage", "repair"],
+  ["transport", "Service vehicle (pick-up)", "2205AA01", "garage", "working"],
+  ["transport", "Motorbike", "5512AF01", "garage", "working"],
+  ["transport", "Patient trolley", "", "surgicalWard", "working"],
+  ["transport", "Supply trolley", "", "store", "out"],
+]
+
+function seedEquipment(): Equipment[] {
+  const counts: Partial<Record<EquipmentGroup, number>> = {}
+  return SEED_EQUIPMENT.map(([group, name, serial, place, condition], i) => {
+    const n = (counts[group] = (counts[group] ?? 0) + 1)
+    return {
+      id: `eq${i + 1}`,
+      code: `${EQUIPMENT_PREFIX[group]}-${String(n).padStart(3, "0")}`,
+      group,
+      name,
+      serial: serial || undefined,
+      place,
+      condition,
+      changedAt: daysAgo(condition === "working" ? 40 + i : 1 + (i % 6), 10),
+      changedBy: "Alice Mukamana",
+      addedAt: daysAgo(200 + i, 9),
+    }
+  })
+}
+
+/** The next free code in a group: "MED-010". */
+function nextEquipmentCode(db: Db, group: EquipmentGroup) {
+  const prefix = EQUIPMENT_PREFIX[group]
+  const used = db.equipment
+    .filter((e) => e.group === group)
+    .map((e) => Number(e.code.slice(prefix.length + 1)) || 0)
+  return `${prefix}-${String(Math.max(0, ...used) + 1).padStart(3, "0")}`
+}
+
+/** The signed-in person, if they manage this equipment group: its
+ *  storekeeper, or an administrator. Anyone else is refused. */
+function equipmentManager(db: Db, group: unknown) {
+  const staff = signedIn(db, ["administrator", "storekeeper"])
+  if (!isEquipmentGroup(group)) fail(400, "Pick the equipment group.")
+  if (!equipmentOf(staff).includes(group as EquipmentGroup)) {
+    fail(403, "Only this group's manager can do this.")
+  }
+  return staff
+}
+
 const PHARMACY = ["administrator", "pharmacist"]
+
+/** The signed-in person, if they run this store: its storekeeper, or an
+ *  administrator. Anyone else is refused. */
+function managerOf(db: Db, store: unknown) {
+  const staff = signedIn(db, ["administrator", "storekeeper"])
+  if (!isStore(store)) fail(400, "Pick the store.")
+  if (!storesOf(staff).includes(store as StoreId)) {
+    fail(403, "Only this store's manager can do this.")
+  }
+  return staff
+}
 
 /** Units on the shelf, from its batches. */
 function stockOf(db: Db, medicineId?: string) {
@@ -3177,6 +3979,18 @@ function rxView(db: Db, rx: Rx, detail = false) {
       ? (db.wards.find((w) => w.id === stay.ward)?.name ?? stay.ward)
       : undefined,
     bed: stay?.bed,
+    // Items the doctor prescribed that the pharmacy can't supply.
+    outside:
+      rx.source === "opd"
+        ? (visit?.consultation?.prescriptions ?? [])
+            .filter((l) => l.outside)
+            .map(({ medicine, dose, often, days }) => ({
+              medicine,
+              dose,
+              often,
+              days,
+            }))
+        : [],
     diagnosis:
       visit?.consultation?.diagnoses.find((d) => d.main)?.label ??
       (stay ? stay.reason : undefined),
@@ -3446,8 +4260,6 @@ function hospitalDashboard(db: Db, staff: Staff) {
         (r) =>
           r.status === "given" && !!r.givenAt && kigaliDate(r.givenAt) === today
       ).length,
-      wardRequests: db.supplyRequests.filter((r) => r.status === "waiting")
-        .length,
       low: low.length,
     },
     attention,
@@ -3479,6 +4291,7 @@ function doctorDashboard(db: Db, doctorId: number) {
         Number(b.status === "with-doctor") -
           Number(a.status === "with-doctor") ||
         Number(b.priority === "urgent") - Number(a.priority === "urgent") ||
+        acuityRank(a) - acuityRank(b) ||
         a.arrivedAt.localeCompare(b.arrivedAt)
     )
     .map((e) => {
@@ -3493,6 +4306,7 @@ function doctorDashboard(db: Db, doctorId: number) {
         department: e.department,
         status: e.status,
         urgent: e.priority === "urgent",
+        acuity: e.acuity,
         wait: minutesSince(e.arrivedAt),
       }
     })
@@ -3724,6 +4538,27 @@ async function handle(path: string, method: string, body?: unknown) {
       db.patients.push(patient)
       return done(patient)
     }
+    // Quick registration in an emergency: no name yet, only what can be
+    // seen. The record is completed once the patient is identified.
+    if (!id && method === "POST" && input.unidentified) {
+      if (input.gender !== "Male" && input.gender !== "Female")
+        fail(400, "Pick the patient's sex.")
+      const age = Number(input.approximateAge)
+      if (!Number.isInteger(age) || age < 0 || age > 120)
+        fail(400, "Enter an approximate age between 0 and 120.")
+      const patient: Patient = {
+        id: newId(),
+        number: db.nextPatientNumber++,
+        firstName: "Unknown",
+        lastName: input.gender,
+        sex: input.gender,
+        dateOfBirth: `${new Date().getFullYear() - age}-01-01`,
+        unidentified: true,
+        createdAt: new Date().toISOString(),
+      }
+      db.patients.push(patient)
+      return done(patient)
+    }
     if (!id && method === "POST") {
       const matches = duplicates(db, input)
       if (matches.length)
@@ -3740,6 +4575,33 @@ async function handle(path: string, method: string, body?: unknown) {
       return done(patient)
     }
     const patient = findPatient(db, id)
+    // The unidentified patient turned out to be someone already on record:
+    // everything recorded under the temporary record moves to theirs, and
+    // the temporary record goes.
+    if (parts[2] === "merge" && method === "POST") {
+      if (!patient.unidentified)
+        fail(409, "Only an unidentified patient's record can be merged.")
+      const target = findPatient(db, String(input.intoId ?? ""))
+      if (target.id === patient.id) fail(400, "Pick another record.")
+      for (const list of [
+        db.appointments,
+        db.encounters,
+        db.admissions,
+        db.orders,
+        db.rxs,
+        db.bills,
+      ] as { patientId: string }[][])
+        for (const item of list)
+          if (item.patientId === patient.id) item.patientId = target.id
+      const moved = db.health[patient.id] ?? []
+      if (moved.length)
+        db.health[target.id] = [...(db.health[target.id] ?? []), ...moved]
+      delete db.health[patient.id]
+      db.patients = db.patients.filter((p) => p.id !== patient.id)
+      return done(target)
+    }
+    if (parts[2] === "health")
+      return healthRoute(db, patient, method, input, parts[3])
     if (parts[2] === "intake-history") {
       return {
         appointments: db.appointments
@@ -3772,6 +4634,11 @@ async function handle(path: string, method: string, body?: unknown) {
       )
       if (matches.length)
         fail(409, { message: "Review potential matching records.", matches })
+      if (input.identified && patient.unidentified) {
+        if (!input.firstName?.trim() || !input.lastName?.trim())
+          fail(400, "Enter the patient's first and last name.")
+        delete patient.unidentified
+      }
       applyPatient(patient, input)
       return done(patient)
     }
@@ -3785,6 +4652,164 @@ async function handle(path: string, method: string, body?: unknown) {
   }
 
   // Doctors (the Medical unit on the roster) and their schedules
+  // Departments and the services inside them
+  if (route === "departments" && method === "GET") {
+    signedIn(db)
+    return db.departments
+  }
+  if (route === "departments" && method === "POST") {
+    signedIn(db, ["administrator"])
+    const name = String(input.name ?? "").trim()
+    const code = String(input.code ?? "")
+      .trim()
+      .toUpperCase()
+    if (!name) fail(400, "Enter the department's name.")
+    if (!/^[A-Z]{2}$/.test(code))
+      fail(400, "Ticket letters are two letters, like IM.")
+    if (
+      name === TRIAGE ||
+      db.departments.some((d) => d.name.toLowerCase() === name.toLowerCase())
+    )
+      fail(409, "A department with this name already exists.")
+    if (code === "TR" || db.departments.some((d) => d.code === code))
+      fail(409, "These ticket letters are already used.")
+    const department: Department = { name, code, services: [] }
+    db.departments.push(department)
+    rememberCodes([department])
+    return done(department)
+  }
+  if (
+    parts[0] === "departments" &&
+    parts[2] === "services" &&
+    method === "POST"
+  ) {
+    signedIn(db, ["administrator"])
+    const department = db.departments.find((d) => d.code === parts[1])
+    if (!department) return fail(404, "This department doesn't exist.")
+    const name = String(input.name ?? "").trim()
+    if (!name) fail(400, "Enter the service's name.")
+    const taken = db.departments.find((d) =>
+      d.services.some((x) => x.toLowerCase() === name.toLowerCase())
+    )
+    if (taken) fail(409, `This service already exists in ${taken.name}.`)
+    department.services.push(name)
+    return done(department)
+  }
+  if (parts[0] === "departments" && parts[1] && !parts[2]) {
+    const staff = signedIn(db, ["administrator"])
+    const department = db.departments.find((d) => d.code === parts[1])
+    if (!department) return fail(404, "This department doesn't exist.")
+    const old = department.name
+    if (old === EMERGENCY)
+      fail(409, "The emergency department can't be renamed or deleted.")
+    if (method === "PATCH") {
+      const name = String(input.name ?? "").trim()
+      if (!name) fail(400, "Enter the department's name.")
+      if (name === old) return done(department)
+      if (
+        name === TRIAGE ||
+        db.departments.some(
+          (d) => d !== department && d.name.toLowerCase() === name.toLowerCase()
+        )
+      )
+        fail(409, "A department with this name already exists.")
+      // Keep today's consultation price under the new name.
+      const now = new Date().toISOString()
+      const price = priceAt(db, "consult:" + old, now)
+      for (const c of db.priceChanges)
+        if (c.key === "consult:" + old) c.key = "consult:" + name
+      if (priceAt(db, "consult:" + name, now) !== price)
+        db.priceChanges.push({
+          key: "consult:" + name,
+          price,
+          was: priceAt(db, "consult:" + name, now),
+          at: now,
+          by: staff.name,
+        })
+      // Every visit, booking and timetable follows the new name.
+      for (const e of db.encounters) {
+        if (e.department === old) e.department = name
+        if (e.referredFrom === old) e.referredFrom = name
+        if (e.consultation?.referTo === old) e.consultation.referTo = name
+      }
+      for (const a of db.appointments)
+        if (a.department === old) a.department = name
+      for (const schedule of Object.values(db.schedules))
+        schedule.departments = schedule.departments.map((d) =>
+          d === old ? name : d
+        )
+      department.name = name
+      rememberCodes([department])
+      return done(department)
+    }
+    if (method === "DELETE") {
+      const doctorsHere = Object.values(db.schedules).filter((x) =>
+        x.departments.includes(old)
+      ).length
+      if (doctorsHere)
+        fail(
+          409,
+          `${doctorsHere} doctor(s) work in ${old}. Change their timetables first.`
+        )
+      const open = db.encounters.some(
+        (e) => e.department === old && !["done", "cancelled"].includes(e.status)
+      )
+      const booked = db.appointments.some(
+        (a) =>
+          a.department === old &&
+          a.status === "scheduled" &&
+          a.startsAt >= new Date().toISOString()
+      )
+      if (open || booked)
+        fail(
+          409,
+          `Patients are waiting or booked in ${old}. Finish or move them first.`
+        )
+      db.departments = db.departments.filter((d) => d !== department)
+      return done({ ok: true })
+    }
+  }
+  if (parts[0] === "departments" && parts[2] === "services") {
+    signedIn(db, ["administrator"])
+    const department = db.departments.find((d) => d.code === parts[1])
+    if (!department) return fail(404, "This department doesn't exist.")
+    const old = String(input.from ?? input.name ?? "").trim()
+    if (!department.services.includes(old))
+      return fail(404, "This service doesn't exist.")
+    if (method === "PATCH") {
+      const name = String(input.to ?? "").trim()
+      if (!name) fail(400, "Enter the service's name.")
+      if (name === old) return done(department)
+      const taken = db.departments.find((d) =>
+        d.services.some(
+          (x) => x !== old && x.toLowerCase() === name.toLowerCase()
+        )
+      )
+      if (taken) fail(409, `This service already exists in ${taken.name}.`)
+      department.services = department.services.map((x) =>
+        x === old ? name : x
+      )
+      for (const schedule of Object.values(db.schedules))
+        if (schedule.services)
+          schedule.services = schedule.services.map((x) =>
+            x === old ? name : x
+          )
+      return done(department)
+    }
+    if (method === "DELETE") {
+      const doctorsHere = Object.values(db.schedules).filter((x) =>
+        x.services?.includes(old)
+      ).length
+      if (doctorsHere)
+        fail(
+          409,
+          `${doctorsHere} doctor(s) practise ${old}. Change their timetables first.`
+        )
+      department.services = department.services.filter((x) => x !== old)
+      return done(department)
+    }
+  }
+
   if (parts[0] === "doctors") {
     if (!parts[1] && method === "GET") {
       signedIn(db, FRONT_DESK)
@@ -3807,8 +4832,20 @@ async function handle(path: string, method: string, body?: unknown) {
         schedule.breakFrom >= schedule.breakTo
       )
         fail(400, "The break must end after it starts.")
+      // Keep their services that still sit in one of their departments.
+      const services = (
+        schedule.services ??
+        db.schedules[id]?.services ??
+        []
+      ).filter((name) =>
+        db.departments.some(
+          (d) =>
+            schedule.departments.includes(d.name) && d.services.includes(name)
+        )
+      )
       db.schedules[id] = {
         departments: schedule.departments,
+        services,
         slotMinutes: Number(schedule.slotMinutes) || DEFAULT_SLOT_MINUTES,
         breakFrom: schedule.breakFrom || undefined,
         breakTo: schedule.breakTo || undefined,
@@ -3880,7 +4917,7 @@ async function handle(path: string, method: string, body?: unknown) {
         : Number(value)
     if (!id && method === "POST") {
       const { patientId, department, startsAt, reason } = input as Appointment
-      findPatient(db, patientId)
+      if (findPatient(db, patientId).diedAt) fail(409, "This patient has died.")
       const doctorId = doctorOf(input.doctorId)
       check({ patientId, department, doctorId, startsAt })
       const appointment: Appointment = {
@@ -3980,6 +5017,7 @@ async function handle(path: string, method: string, body?: unknown) {
         .sort(
           (a, b) =>
             Number(b.priority === "urgent") - Number(a.priority === "urgent") ||
+            acuityRank(a) - acuityRank(b) ||
             a.arrivedAt.localeCompare(b.arrivedAt) ||
             a.number - b.number
         )
@@ -3990,12 +5028,19 @@ async function handle(path: string, method: string, body?: unknown) {
         }))
     }
     if (!id && method === "POST") {
-      const { patientId, department, urgentReason } = input as {
+      const { patientId, urgentReason, ...rest } = input as {
         patientId: string
-        department: string
+        department?: string
         urgentReason?: string
       }
-      if (urgentReason?.trim())
+      // Reception sends walk-ins to triage, where the nurse picks the
+      // department, or someone in danger straight to Emergency.
+      const department = rest.department || TRIAGE
+      if (findPatient(db, patientId).diedAt) fail(409, "This patient has died.")
+      if (department === EMERGENCY) {
+        if (!urgentReason?.trim())
+          fail(400, "Enter what is wrong, for the emergency team.")
+      } else if (urgentReason?.trim())
         signedIn(db, ["nurse", "doctor", "administrator"])
       findPatient(db, patientId)
       return done(
@@ -4019,6 +5064,11 @@ async function handle(path: string, method: string, body?: unknown) {
         if (!needsTriage(entry)) fail(409, "Refresh the triage queue.")
         entry.triageStarted = true
         return done(encounterView(db, entry))
+      case "cancel-triage":
+        // The nurse closed the form without finishing: back to the list.
+        signedIn(db, ["nurse", "administrator"])
+        if (needsTriage(entry)) delete entry.triageStarted
+        return done(undefined)
       case "call":
         if (needsTriage(entry))
           fail(409, "Complete triage before calling this patient.")
@@ -4068,6 +5118,19 @@ async function handle(path: string, method: string, body?: unknown) {
         delete entry.doctorId
         delete entry.calledAt
         return done(undefined)
+      case "acuity": {
+        // The emergency team grades how serious it is; the list follows.
+        const who = signedIn(db, ["nurse", "administrator", "doctor"])
+        if (entry.department !== EMERGENCY)
+          fail(409, "Only Emergency Department patients get a level.")
+        if (!ACTIVE.includes(entry.status))
+          fail(409, "This patient is no longer in the department.")
+        const level = Number(input.level)
+        if (![1, 2, 3, 4, 5].includes(level))
+          fail(400, "Pick a level from 1 to 5.")
+        setAcuity(entry, level as Acuity, who.name)
+        return done(encounterView(db, entry))
+      }
       case "priority": {
         signedIn(db, ["nurse", "administrator", "doctor"])
         if (entry.department === EMERGENCY)
@@ -4114,8 +5177,19 @@ async function handle(path: string, method: string, body?: unknown) {
           (completing && !entry.triageStarted)
         )
           fail(409, "Refresh the queue and check the triage status.")
-        const { urgentReason, ...values } = input as Vitals & {
+        const { urgentReason, level, ...values } = input as Vitals & {
           urgentReason?: string
+          level?: number
+        }
+        // In the Emergency Department the readings come with a level.
+        if (level !== undefined) {
+          if (entry.department !== EMERGENCY)
+            fail(409, "Only Emergency Department patients get a level.")
+          if (![1, 2, 3, 4, 5].includes(Number(level)))
+            fail(400, "Pick a level from 1 to 5.")
+          if (!Object.values(cleanVitals(values)).some((v) => v !== undefined))
+            fail(400, "Enter at least one reading.")
+          setAcuity(entry, Number(level) as Acuity, staff.name)
         }
         entry.vitals = {
           ...cleanVitals(values),
@@ -4135,6 +5209,16 @@ async function handle(path: string, method: string, body?: unknown) {
             fail(400, "Enter a complaint and a reading.")
           entry.priority = urgentReason?.trim() ? "urgent" : "normal"
           if (entry.priority === "normal") delete entry.urgentReason
+          // The nurse decides where the patient goes next.
+          const to = String(input.department ?? "")
+          if (!db.departments.some((d) => d.name === to))
+            fail(400, "Choose the department the patient goes to.")
+          if (to !== entry.department) {
+            entry.department = to
+            entry.number = nextNumber(db, to)
+            entry.ticket = ticketOf(to, entry.number)
+          }
+          if (to === EMERGENCY) entry.priority = "urgent"
           entry.triage = {
             complaint,
             readings: entry.vitals,
@@ -4240,13 +5324,32 @@ async function handle(path: string, method: string, body?: unknown) {
       }
       if (c.outcome === "refer" && !c.referTo)
         fail(400, "Pick the department to send them to.")
+      // Only the Emergency Department ends a visit in theatre, with a
+      // transfer, or with a death.
+      if (
+        ["theatre", "transfer", "died"].includes(c.outcome!) &&
+        entry.department !== EMERGENCY
+      )
+        fail(400, "Only Emergency Department visits can end this way.")
+      if (c.outcome === "theatre" && !c.theatreReason?.trim())
+        fail(400, "Say what the operation is for.")
+      if (
+        c.outcome === "transfer" &&
+        (!c.transferTo?.trim() || !c.transferReason?.trim())
+      )
+        fail(400, "Enter the receiving hospital and the reason.")
+      if (c.outcome === "died") {
+        if (!c.deathCause?.trim()) fail(400, "Enter the cause of death.")
+        c.deathAt = new Date().toISOString()
+        findPatient(db, entry.patientId).diedAt = c.deathAt
+      }
       entry.consultation = c
       entry.status = "done"
       entry.startedAt ??= new Date().toISOString()
       entry.doneAt = new Date().toISOString()
       // Medicines go to the pharmacy; for a patient staying in, to the ward
       // chart instead, which the pharmacy supplies once they have a bed.
-      if (c.outcome !== "admit") {
+      if (c.outcome !== "admit" && c.outcome !== "died") {
         // Keep the original prescription, including the items bought elsewhere.
         // Handwritten lines have no catalogue ID and must not be fuzzy-matched.
         for (const line of c.prescriptions)
@@ -4727,7 +5830,12 @@ async function handle(path: string, method: string, body?: unknown) {
         },
       ]
       if (input.doctorId) target.doctorId = Number(input.doctorId)
-      if (input.expectedDays) target.expectedDays = Number(input.expectedDays)
+      if (input.expectedDays) {
+        const days = Number(input.expectedDays)
+        if (!Number.isInteger(days) || days < 1 || days > 365)
+          fail(400, "Enter an expected stay between 1 and 365 days.")
+        target.expectedDays = days
+      }
       if (input.note !== undefined)
         target.note = String(input.note).trim() || undefined
     }
@@ -5058,14 +6166,19 @@ async function handle(path: string, method: string, body?: unknown) {
     }
   }
   if (route === "deliveries" && method === "GET") {
-    signedIn(db, PHARMACY)
+    const store = params.get("store")
+    if (params.get("kind") === "supply") managerOf(db, store)
+    else signedIn(db, PHARMACY)
     return [...db.deliveries]
       .filter((d) => !params.get("kind") || d.kind === params.get("kind"))
+      .filter((d) => !store || d.store === store)
       .sort((a, b) => b.at.localeCompare(a.at))
   }
   if (route === "deliveries" && method === "POST") {
-    const staff = signedIn(db, PHARMACY)
     const kind = input.kind === "supply" ? "supply" : "medicine"
+    const store = kind === "supply" ? input.store : undefined
+    const staff =
+      kind === "supply" ? managerOf(db, store) : signedIn(db, PHARMACY)
     if (!SUPPLIERS.includes(input.supplier)) fail(400, "Pick the supplier.")
     const note = String(input.note ?? "").trim()
     if (!note) fail(400, "Enter the delivery note number.")
@@ -5081,7 +6194,7 @@ async function handle(path: string, method: string, body?: unknown) {
       const item =
         kind === "medicine"
           ? db.medicines.find((m) => m.id === l.itemId)
-          : db.supplies.find((x) => x.id === l.itemId)
+          : db.supplies.find((x) => x.id === l.itemId && x.store === store)
       if (!item) fail(400, `${row}: pick what came.`)
       const qty = Number(l.qty)
       if (!Number.isInteger(qty) || qty < 1)
@@ -5099,7 +6212,7 @@ async function handle(path: string, method: string, body?: unknown) {
       ? `${input.date}T${new Date().toISOString().slice(11)}`
       : new Date().toISOString()
     const supplierName = {
-      rms: "RMS Ltd",
+      kemsa: "KEMSA",
       army: "Army medical stores",
       other: "Other supplier",
     }[input.supplier as string]
@@ -5146,6 +6259,7 @@ async function handle(path: string, method: string, body?: unknown) {
     db.deliveries.push({
       id: newId(),
       kind,
+      store,
       supplier: input.supplier,
       note,
       lines: lines.length,
@@ -5308,14 +6422,19 @@ async function handle(path: string, method: string, body?: unknown) {
     }
   }
 
+  // Stores: supplies that aren't medicines, each store run by its manager
   if (route === "supplies" && method === "GET") {
-    signedIn(db, ["administrator", "pharmacist", "nurse", "doctor"])
+    // Everyone signed in may see what the stores hold, to ask for it.
+    signedIn(db)
+    const store = params.get("store")
     return db.supplies
+      .filter((x) => !store || x.store === store)
       .map((x) => supplyView(db, x))
       .sort((a, b) => a.name.localeCompare(b.name))
   }
   if (route === "supplies" && method === "POST") {
-    signedIn(db, PHARMACY)
+    const store = input.store
+    managerOf(db, store)
     const nameText = String(input.name ?? "").trim()
     if (!nameText) fail(400, "Name the item.")
     if (
@@ -5330,16 +6449,17 @@ async function handle(path: string, method: string, body?: unknown) {
       name: nameText,
       unit: input.unit ?? "piece",
       min,
+      store,
       onHand: 0,
     }
     db.supplies.push(item)
     return done(supplyView(db, item))
   }
   if (parts[0] === "supplies" && parts[2] === "adjust") {
-    const staff = signedIn(db, PHARMACY)
     const item =
       db.supplies.find((x) => x.id === parts[1]) ??
       fail(404, "This item isn't on the list.")
+    const staff = managerOf(db, item!.store)
     const counted = Number(input.counted)
     if (input.counted === "" || !Number.isInteger(counted) || counted < 0)
       fail(400, "Enter how many there are.")
@@ -5359,17 +6479,63 @@ async function handle(path: string, method: string, body?: unknown) {
     })
     return done(supplyView(db, item!))
   }
+  if (route === "stores" && method === "GET") {
+    // The stores this person runs, with what needs them today.
+    const staff = signedIn(db, ["administrator", "storekeeper"])
+    return storesOf(staff).map((store) => {
+      const items = db.supplies
+        .filter((x) => x.store === store)
+        .map((x) => supplyView(db, x))
+      const waiting = db.supplyRequests.filter(
+        (r) => r.store === store && r.status === "waiting"
+      )
+      return {
+        id: store,
+        items: items.length,
+        low: items.filter((x) => x.status === "low").length,
+        out: items.filter((x) => x.status === "out").length,
+        waiting: waiting.length,
+        oldest: waiting.map((r) => r.at).sort()[0],
+      }
+    })
+  }
   if (route === "supply-requests" && method === "GET") {
-    signedIn(db, PHARMACY)
+    const fromWhere = (r: SupplyRequest) => ({
+      wardName: r.ward
+        ? (db.wards.find((w) => w.id === r.ward)?.name ?? r.ward)
+        : undefined,
+    })
+    // ?mine=1: what the signed-in person sent, this week, newest first.
+    if (params.get("mine")) {
+      const me = signedIn(db)
+      const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString()
+      return db.supplyRequests
+        .filter((r) => r.byId === me!.id && r.at >= weekAgo)
+        .sort((a, b) => b.at.localeCompare(a.at))
+        .map((r) => ({
+          ...r,
+          ...fromWhere(r),
+          items: r.items.map((i) => {
+            const item = db.supplies.find((x) => x.id === i.supplyId)
+            return { ...i, name: item?.name ?? i.supplyId, unit: item?.unit }
+          }),
+        }))
+    }
+    const store = params.get("store")
+    const staff = signedIn(db, ["administrator", "storekeeper"])
+    const mine = storesOf(staff)
+    if (store && !mine.includes(store as StoreId))
+      fail(403, "Only this store's manager sees its requests.")
     const today = kigaliDay(new Date().toISOString())
     return db.supplyRequests
+      .filter((r) => (store ? r.store === store : mine.includes(r.store)))
       .filter(
         (r) => r.status === "waiting" || kigaliDay(r.doneAt ?? r.at) === today
       )
       .sort((a, b) => a.at.localeCompare(b.at))
       .map((r) => ({
         ...r,
-        wardName: db.wards.find((w) => w.id === r.ward)?.name ?? r.ward,
+        ...fromWhere(r),
         items: r.items.map((i) => {
           const item = db.supplies.find((x) => x.id === i.supplyId)
           return {
@@ -5382,8 +6548,14 @@ async function handle(path: string, method: string, body?: unknown) {
       }))
   }
   if (route === "supply-requests" && method === "POST") {
-    const staff = signedIn(db, ["administrator", "nurse", "doctor"])
-    if (!db.wards.some((w) => w.id === input.ward)) fail(400, "Pick the ward.")
+    const staff = signedIn(db)
+    if (!isStore(input.store)) fail(400, "Choose the store.")
+    const ward = db.wards.some((w) => w.id === input.ward) ? input.ward : ""
+    const department = isDepartment(input.department)
+      ? input.department
+      : undefined
+    if (!ward === !department)
+      fail(400, "Choose the ward or department the request is for.")
     const items = (
       (input.items ?? []) as { supplyId: string; asked: number | string }[]
     )
@@ -5391,14 +6563,19 @@ async function handle(path: string, method: string, body?: unknown) {
       .filter((i) => i.asked > 0)
     if (!items.length) fail(400, "Ask for at least one item.")
     for (const i of items) {
-      if (!db.supplies.some((x) => x.id === i.supplyId))
-        fail(400, "Pick an item from the list.")
+      if (
+        !db.supplies.some((x) => x.id === i.supplyId && x.store === input.store)
+      )
+        fail(400, "Pick an item from this store's list.")
       if (!Number.isInteger(i.asked)) fail(400, "Amounts are whole numbers.")
     }
     const r: SupplyRequest = {
       id: newId(),
-      ward: input.ward,
+      store: input.store,
+      ward,
+      department,
       by: staff!.name,
+      byId: staff!.id,
       at: new Date().toISOString(),
       items,
       status: "waiting",
@@ -5407,10 +6584,10 @@ async function handle(path: string, method: string, body?: unknown) {
     return done(r)
   }
   if (parts[0] === "supply-requests" && parts[1]) {
-    const staff = signedIn(db, PHARMACY)
     const r =
       db.supplyRequests.find((x) => x.id === parts[1]) ??
       fail(404, "This request doesn't exist.")
+    const staff = managerOf(db, r!.store)
     if (r!.status !== "waiting") fail(409, "This request has changed. Refresh.")
     const now = new Date().toISOString()
     if (parts[2] === "issue") {
@@ -5431,7 +6608,9 @@ async function handle(path: string, method: string, body?: unknown) {
       })
       if (!plan.some((x) => x.g > 0))
         fail(400, "Give at least one item, or decline the request.")
-      const wardName = db.wards.find((w) => w.id === r!.ward)?.name ?? r!.ward
+      const wardName = r!.department
+        ? DEPARTMENT_NAME[r!.department]
+        : (db.wards.find((w) => w.id === r!.ward)?.name ?? r!.ward)
       for (const { i, item, g } of plan) {
         i.given = g
         if (!g) continue
@@ -5453,13 +6632,81 @@ async function handle(path: string, method: string, body?: unknown) {
     }
     if (parts[2] === "decline") {
       const reason = String(input.reason ?? "").trim()
-      if (!reason) fail(400, "Say why, so the ward knows.")
+      if (!reason) fail(400, "Enter the reason for declining.")
       r!.status = "declined"
       r!.reason = reason
       r!.doneAt = now
       r!.doneBy = staff!.name
       return done(r)
     }
+  }
+
+  // Equipment: tracked one by one, each group run by its manager
+  if (route === "equipment-groups" && method === "GET") {
+    const staff = signedIn(db, ["administrator", "storekeeper"])
+    return equipmentOf(staff).map((group) => {
+      const items = db.equipment.filter((e) => e.group === group)
+      return {
+        id: group,
+        total: items.length,
+        working: items.filter((e) => e.condition === "working").length,
+        repair: items.filter((e) => e.condition === "repair").length,
+        out: items.filter((e) => e.condition === "out").length,
+      }
+    })
+  }
+  if (route === "equipment" && method === "GET") {
+    const group = params.get("group")
+    equipmentManager(db, group)
+    return db.equipment
+      .filter((e) => e.group === group)
+      .sort((a, b) => a.code.localeCompare(b.code))
+  }
+  if (route === "equipment" && method === "POST") {
+    const staff = equipmentManager(db, input.group)
+    const nameText = String(input.name ?? "").trim()
+    if (!nameText) fail(400, "Name the equipment.")
+    if (!PLACES.includes(input.place)) fail(400, "Pick where it is.")
+    const now = new Date().toISOString()
+    const item: Equipment = {
+      id: newId(),
+      code: nextEquipmentCode(db, input.group),
+      group: input.group,
+      name: nameText,
+      serial: String(input.serial ?? "").trim() || undefined,
+      place: input.place,
+      condition: "working",
+      changedAt: now,
+      changedBy: staff!.name,
+      addedAt: now,
+    }
+    db.equipment.push(item)
+    return done(item)
+  }
+  if (parts[0] === "equipment" && parts[1] && method === "PATCH") {
+    const item =
+      db.equipment.find((e) => e.id === parts[1]) ??
+      fail(404, "This equipment isn't on the list.")
+    const staff = equipmentManager(db, item!.group)
+    if (input.name !== undefined) {
+      const nameText = String(input.name).trim()
+      if (!nameText) fail(400, "Name the equipment.")
+      item!.name = nameText
+    }
+    if (input.serial !== undefined)
+      item!.serial = String(input.serial).trim() || undefined
+    if (input.place !== undefined) {
+      if (!PLACES.includes(input.place)) fail(400, "Pick where it is.")
+      item!.place = input.place
+    }
+    if (input.condition !== undefined && input.condition !== item!.condition) {
+      if (!CONDITIONS.includes(input.condition))
+        fail(400, "Pick its condition.")
+      item!.condition = input.condition
+      item!.changedAt = new Date().toISOString()
+      item!.changedBy = staff!.name
+    }
+    return done(item)
   }
 
   fail(404, `No mock for ${method} /api/${path}`)

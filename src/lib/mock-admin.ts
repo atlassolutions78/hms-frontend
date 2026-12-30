@@ -7,10 +7,19 @@
  * before. An account whose owner chose a password through a one-time link
  * keeps only its SHA-256 hash.
  */
+import {
+  EQUIPMENT_EXTRA,
+  STORE_EXTRA,
+  equipmentOf,
+  storesOf,
+  type EquipmentExtra,
+  type StoreExtra,
+} from "./stores"
 import type { Db, Staff } from "@/lib/mock-api"
 
 export type AccountStatus = "active" | "invited" | "off"
-export type Extra = "labSenior" | "radiologist" | "till"
+export type Extra =
+  "labSenior" | "radiologist" | "till" | StoreExtra | EquipmentExtra
 
 export type Session = { id: string; device: string; since: string }
 
@@ -92,6 +101,7 @@ export const WORKS_IN = [
   "radiology",
   "pharmacy",
   "cashDesk",
+  "stores",
 ]
 
 const ROLES = [
@@ -101,6 +111,7 @@ const ROLES = [
   "nurse",
   "lab",
   "pharmacist",
+  "storekeeper",
   "billing",
   "management",
 ]
@@ -175,9 +186,15 @@ function dayAt(kigaliDay: (iso: string) => string, days: number, time: string) {
 function areaOf(action: string) {
   const head = action.split(".")[0]
   if (
-    ["signIn", "signOut", "wrongPassword", "locked", "signInRefused"].includes(
-      head
-    )
+    [
+      "signIn",
+      "signOut",
+      "wrongPassword",
+      "locked",
+      "signInRefused",
+      "actAs",
+      "actAsEnd",
+    ].includes(head)
   )
     return "signin"
   if (["user", "rules", "schedule"].includes(head)) return "admin"
@@ -185,7 +202,8 @@ function areaOf(action: string) {
     return "front"
   if (["visit", "stay", "ward", "bed"].includes(head)) return "care"
   if (["order", "lab"].includes(head)) return "diag"
-  if (["med", "rx", "supply", "delivery"].includes(head)) return "pharm"
+  if (["supply", "storeDelivery", "equip"].includes(head)) return "stores"
+  if (["med", "rx", "delivery"].includes(head)) return "pharm"
   if (["bill", "pay", "till", "claim", "price"].includes(head)) return "finance"
   return "other"
 }
@@ -195,7 +213,8 @@ function pageArea(page: string) {
   if (["patients", "appointments", "queue"].includes(head)) return "front"
   if (["opd", "ipd", "triage"].includes(head)) return "care"
   if (["laboratory", "radiology"].includes(head)) return "diag"
-  if (["pharmacy", "inventory"].includes(head)) return "pharm"
+  if (head === "pharmacy") return "pharm"
+  if (head === "stores" || head === "equipment") return "stores"
   if (["billing", "reports"].includes(head)) return "finance"
   if (head === "admin") return "admin"
   return "other"
@@ -226,6 +245,25 @@ export function log(
 /** The signed-in account, or 401; 403 (written to the audit trail) when its
  *  role isn't one of `roles`. */
 export function currentUser(db: Db, ctx: AdminCtx, roles?: string[]) {
+  const real = realUser(db, ctx)
+  // An administrator acting as someone is them, for every request.
+  const acting = db.actingAsId
+    ? db.users.find(
+        (u) => u.id === db.actingAsId && u.status === "active" && !u.lockedAt
+      )
+    : undefined
+  if (db.actingAsId && !acting) db.actingAsId = null
+  const user = acting ?? real
+  if (roles && !roles.includes(user!.role)) {
+    log(db, user, { action: "refusedAction", refused: true })
+    ctx.persist()
+    ctx.fail(403, "Forbidden resource")
+  }
+  return user!
+}
+
+/** The account actually signed in on this device, or 401. */
+function realUser(db: Db, ctx: AdminCtx) {
   const user = db.users.find((u) => u.id === db.sessionUserId)
   const live =
     user &&
@@ -233,11 +271,6 @@ export function currentUser(db: Db, ctx: AdminCtx, roles?: string[]) {
     !user.lockedAt &&
     user.sessions.some((s) => s.id === db.sessionId)
   if (!live) ctx.fail(401, "Sign in to continue.")
-  if (roles && !roles.includes(user!.role)) {
-    log(db, user, { action: "refusedAction", refused: true })
-    ctx.persist()
-    ctx.fail(403, "Forbidden resource")
-  }
   return user!
 }
 
@@ -249,6 +282,9 @@ function publicUser(u: Account) {
     role: u.role,
     doctorId: u.doctorId,
     label: u.label,
+    stores: storesOf(u),
+    equipment: equipmentOf(u),
+    worksIn: u.worksIn,
   }
 }
 
@@ -290,16 +326,20 @@ function newLink(db: Db, u: Account) {
 // ── The sample accounts ─────────────────────────────────────────────────────
 
 const PHONES: Record<string, string> = {
-  u1: "+250788100201",
-  u2: "+250788100202",
-  u3: "+250788123456",
-  u4: "+250788100204",
-  u5: "+250788100205",
-  u6: "+250788100206",
-  u7: "+250788100207",
-  u8: "+250788100208",
-  u9: "+250788100209",
-  u10: "+250788100210",
+  u1: "+243812100201",
+  u2: "+243812100202",
+  u3: "+243812123456",
+  u4: "+243812100204",
+  u5: "+243812100205",
+  u6: "+243812100206",
+  u7: "+243812100207",
+  u8: "+243812100208",
+  u9: "+243812100209",
+  u10: "+243812100210",
+  u15: "+243812100215",
+  u16: "+243812100216",
+  u17: "+243812100217",
+  u18: "+243812100218",
 }
 const WHERE: Record<string, string> = {
   u1: "hospital",
@@ -312,6 +352,10 @@ const WHERE: Record<string, string> = {
   u8: "hospital",
   u9: "laboratory",
   u10: "radiology",
+  u15: "stores",
+  u16: "stores",
+  u17: "stores",
+  u18: "stores",
 }
 const SEEN: Record<string, [number, string] | number> = {
   // minutes ago (today), or [days ago, time]
@@ -325,6 +369,10 @@ const SEEN: Record<string, [number, string] | number> = {
   u8: [4, "14:20"],
   u9: [1, "17:20"],
   u10: 40,
+  u15: 64,
+  u16: [1, "15:05"],
+  u17: 51,
+  u18: [2, "10:30"],
 }
 const PLACES: Record<string, string> = {
   u1: "Admin office PC",
@@ -337,6 +385,10 @@ const PLACES: Record<string, string> = {
   u8: "Office laptop",
   u9: "Lab office",
   u10: "X-ray room",
+  u15: "Central store PC",
+  u16: "Office store PC",
+  u17: "Biomedical workshop",
+  u18: "Logistics office",
 }
 
 export function adminSeed(
@@ -369,7 +421,20 @@ export function adminSeed(
             ? ["radiologist"]
             : s.id === "u7"
               ? ["till"]
-              : [],
+              : s.id === "u15"
+                ? ["storeConsumables", "storeHygiene"]
+                : s.id === "u16"
+                  ? ["storeOffice"]
+                  : s.id === "u17"
+                    ? ["equipMedical", "equipMachines"]
+                    : s.id === "u18"
+                      ? [
+                          "equipFurniture",
+                          "equipPower",
+                          "equipIt",
+                          "equipTransport",
+                        ]
+                      : [],
       till: s.id === "u7" ? "Till 1" : undefined,
       status: "active",
       wrongTries: 0,
@@ -387,7 +452,7 @@ export function adminSeed(
       name: "Patrick Habyarimana",
       role: "doctor",
       doctorId: 119,
-      phone: "+250788100211",
+      phone: "+243812100211",
       worksIn: "surgery",
       extras: [],
       status: "active",
@@ -405,7 +470,7 @@ export function adminSeed(
       email: "o.nsengimana@hms.test",
       name: "Olivier Nsengimana",
       role: "nurse",
-      phone: "+250788100212",
+      phone: "+243812100212",
       worksIn: "surgicalWard",
       extras: [],
       status: "active",
@@ -422,7 +487,7 @@ export function adminSeed(
       email: "a.mutoni@hms.test",
       name: "Ange Mutoni",
       role: "receptionist",
-      phone: "+250788555210",
+      phone: "+243812555210",
       worksIn: "frontDesk",
       extras: [],
       status: "invited",
@@ -437,7 +502,7 @@ export function adminSeed(
       email: "f.gasana@hms.test",
       name: "Fabrice Gasana",
       role: "pharmacist",
-      phone: "+250788100214",
+      phone: "+243812100214",
       worksIn: "pharmacy",
       extras: [],
       status: "off",
@@ -485,14 +550,14 @@ export function adminSeed(
         "signIn"
       )
     add("u3", day(d, "10:15"), "visit.done", {
-      record: "GM-00" + (d + 4),
+      record: "IM-00" + (d + 4),
       href: "/opd",
     })
     add("u7", day(d, "11:30"), "pay.taken", {
       params: { amount: 2700 + d * 600, method: "cash" },
       record: `R-09${10 + d}`,
     })
-    add("u6", day(d, "12:05"), "rx.done", { record: `GM-00${d + 4}` })
+    add("u6", day(d, "12:05"), "rx.done", { record: `IM-00${d + 4}` })
   }
   add("u1", day(18, "09:00"), "user.off", {
     record: "Fabrice Gasana",
@@ -523,7 +588,7 @@ export function adminSeed(
     add(id, by(id).lastSignIn!.at, "signIn", {
       from: id === "u11" ? "Theatre office" : PLACES[id],
     })
-  add("u3", minutesAgo(80), "queue.call", { record: "GM-001" })
+  add("u3", minutesAgo(80), "queue.call", { record: "IM-001" })
   add("u1", minutesAgo(66), "user.changed", {
     record: "Patrick Habyarimana",
     href: "/admin/users/u11",
@@ -540,15 +605,15 @@ export function adminSeed(
     changes: [{ field: "stock", before: "240", after: "228" }],
     whyText: "Counted, 12 short.",
   })
-  add("u3", minutesAgo(45), "order.placed", { record: "GM-004" })
-  add("u3", minutesAgo(28), "rx.written", { record: "GM-002" })
+  add("u3", minutesAgo(45), "order.placed", { record: "IM-004" })
+  add("u3", minutesAgo(28), "rx.written", { record: "IM-002" })
   add("u2", minutesAgo(22), "refusedPage", {
     params: { page: "/billing/payments" },
     record: "/billing/payments",
     area: "finance",
     refused: true,
   })
-  add("u3", minutesAgo(12), "visit.done", { record: "GM-002", href: "/opd" })
+  add("u3", minutesAgo(12), "visit.done", { record: "IM-002", href: "/opd" })
   add("u7", minutesAgo(6), "pay.taken", {
     params: { amount: 2400, method: "cash" },
     record: "R-0941",
@@ -576,13 +641,15 @@ export function describeWrite(
   if (["session", "admin", "audit", "password-links"].includes(head))
     return undefined
   if (head === "patients") {
-    const pid = id ?? result?.id
+    const pid = sub === "merge" ? result?.id : (id ?? result?.id)
     const action =
-      method === "POST"
-        ? "patient.registered"
-        : method === "DELETE"
-          ? "patient.deleted"
-          : "patient.changed"
+      sub === "merge"
+        ? "patient.merged"
+        : method === "POST"
+          ? "patient.registered"
+          : method === "DELETE"
+            ? "patient.deleted"
+            : "patient.changed"
     return { action, record: patientNo(pid), href: `/patients/${pid}` }
   }
   if (head === "doctors" && sub === "schedule")
@@ -635,7 +702,7 @@ export function describeWrite(
     return {
       action: `lab.${sub ?? "changed"}`,
       record: patientNo(o?.patientId),
-      href: head === "lab" ? `/laboratory/${id}` : "/radiology",
+      href: head === "lab" ? `/laboratory/${id}` : "/imaging",
     }
   }
   if (head === "admissions") {
@@ -653,7 +720,12 @@ export function describeWrite(
       href: "/pharmacy/stock",
     }
   if (head === "deliveries")
-    return { action: "delivery.in", href: "/pharmacy/stock" }
+    return input?.kind === "supply"
+      ? {
+          action: "storeDelivery.in",
+          href: input?.store ? `/stores/${input.store}` : "/stores",
+        }
+      : { action: "delivery.in", href: "/pharmacy/stock" }
   if (head === "prescriptions") {
     const rx = db.rxs.find((x) => x.id === id)
     return {
@@ -666,11 +738,25 @@ export function describeWrite(
     return {
       action: sub === "adjust" ? "supply.adjust" : "supply.added",
       record: db.supplies.find((s) => s.id === id)?.name ?? result?.name,
-      href: "/inventory",
+      href: `/stores/${db.supplies.find((s) => s.id === id)?.store ?? result?.store ?? ""}`,
       whyText: input?.reason,
     }
-  if (head === "supply-requests")
-    return { action: "supply.request", href: "/inventory" }
+  if (head === "equipment") {
+    const item = db.equipment.find((e) => e.id === id) ?? result
+    return {
+      action: id ? "equip.changed" : "equip.added",
+      record: item ? `${item.code} · ${item.name}` : undefined,
+      href: item?.group ? `/equipment/${item.group}` : "/equipment",
+    }
+  }
+  if (head === "supply-requests") {
+    const store =
+      db.supplyRequests.find((r) => r.id === id)?.store ?? result?.store
+    return {
+      action: "supply.request",
+      href: store ? `/stores/${store}` : "/stores",
+    }
+  }
   if (head === "billing") {
     const bill = db.bills.find((b) => b.id === sub)
     const billRec = bill?.number
@@ -818,11 +904,53 @@ export async function adminApi(
     u.lastSignIn = { at: now, device }
     db.sessionUserId = u.id
     db.sessionId = session.id
+    db.actingAsId = null
     log(db, u, { action: "signIn" })
-    return ok(publicUser(u))
+    return ok({ ...publicUser(u), canActAs: u.role === "administrator" })
   }
-  if (route === "session" && method === "GET")
-    return ok(publicUser(currentUser(db, ctx)))
+  if (route === "session" && method === "GET") {
+    const real = realUser(db, ctx)
+    const user = currentUser(db, ctx)
+    return ok({
+      ...publicUser(user),
+      realUser:
+        user.id === real.id ? undefined : { id: real.id, name: real.name },
+      canActAs: real.role === "administrator",
+    })
+  }
+  // Acting as someone: an administrator sees and uses the app as another
+  // account, and comes back to their own when done.
+  if (route === "session/people" && method === "GET") {
+    const real = realUser(db, ctx)
+    if (real.role !== "administrator") fail(403, "Forbidden resource")
+    return ok(
+      db.users
+        .filter((u) => u.id !== real.id && u.status === "active" && !u.lockedAt)
+        .map(publicUser)
+    )
+  }
+  if (route === "session/act-as" && method === "POST") {
+    const real = realUser(db, ctx)
+    if (real.role !== "administrator") fail(403, "Forbidden resource")
+    const target =
+      db.users.find((u) => u.id === input.userId) ??
+      fail(404, "This account doesn't exist.")
+    if (target.id === real.id) db.actingAsId = null
+    else {
+      if (target.status !== "active" || target.lockedAt)
+        fail(400, "This account can't be used right now.")
+      db.actingAsId = target.id
+      log(db, real, { action: "actAs", params: { name: target.name } })
+    }
+    return ok(publicUser(target))
+  }
+  if (route === "session/act-as" && method === "DELETE") {
+    const real = realUser(db, ctx)
+    const was = db.users.find((u) => u.id === db.actingAsId)
+    db.actingAsId = null
+    if (was) log(db, real, { action: "actAsEnd", params: { name: was.name } })
+    return ok(publicUser(real))
+  }
   if (route === "session/logout") {
     const u = db.users.find((x) => x.id === db.sessionUserId)
     if (u) {
@@ -831,6 +959,7 @@ export async function adminApi(
     }
     db.sessionUserId = null
     db.sessionId = null
+    db.actingAsId = null
     return ok(undefined)
   }
 
@@ -952,7 +1081,14 @@ export async function adminApi(
           ? x === "labSenior" || x === "radiologist"
           : role === "billing"
             ? x === "till"
-            : false
+            : role === "storekeeper"
+              ? (
+                  [
+                    ...Object.values(STORE_EXTRA),
+                    ...Object.values(EQUIPMENT_EXTRA),
+                  ] as string[]
+                ).includes(x)
+              : false
     )
     const doctorId =
       role === "doctor"
@@ -969,6 +1105,8 @@ export async function adminApi(
       fail(409, "Another account already uses this email.")
     if (!ROLES.includes(role)) fail(400, "Choose a role.")
     if (!WORKS_IN.includes(worksIn)) fail(400, "Choose where they work.")
+    if (role === "storekeeper" && !extras.length)
+      fail(400, "Choose at least one store or equipment group they manage.")
     if (doctorId !== undefined) {
       if (!ctx.doctors().some((d) => d.id === doctorId))
         fail(400, "That doctor isn't on the roster.")

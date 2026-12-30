@@ -73,8 +73,8 @@ export function AppointmentsCalendar({
   const departments = bookableDepartments(doctors.data)
   const shownDepartment =
     department ||
-    (departments.includes("General Medicine")
-      ? "General Medicine"
+    (departments.includes("Internal Medicine")
+      ? "Internal Medicine"
       : (departments[0] ?? ""))
   const scheduled = (doctors.data ?? []).filter((d) => d.schedule)
   const weekDoctor =

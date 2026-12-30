@@ -1,5 +1,5 @@
 // What things cost, in CDF, before anyone changes a price in the Price
-// list. Bills look prices up by key: "consult:General Medicine",
+// list. Bills look prices up by key: "consult:Internal Medicine",
 // "lab:fbc", "img:xr-chest", "med:amox", "svc:dressing". Ward nights are
 // the ward's own price, set in Wards & beds.
 
@@ -22,14 +22,9 @@ export const PRICES_SINCE = "2026-09-01T06:00:00.000Z"
 
 const SPECIALIST = 14000
 const CONSULT: Record<string, number> = {
-  "General Consultation": 10000,
-  "General Medicine": 10000,
   "Internal Medicine": 12000,
   Pediatrics: 10000,
   "Emergency Department": 12000,
-  "Preventive Medicine": 6000,
-  "Nutrition & Dietetics": 6000,
-  "Physiotherapy & Rehabilitation": 8000,
 }
 
 const LAB: Record<string, number> = {
@@ -131,9 +126,12 @@ export function splitKey(key: string): [string, string] {
 }
 
 /** Every key on the price list except ward nights, in order. */
-export function priceKeys(medicineIds: string[] = MEDICINES.map((m) => m.id)) {
+export function priceKeys(
+  medicineIds: string[] = MEDICINES.map((m) => m.id),
+  departments: string[] = DEPARTMENTS
+) {
   return [
-    ...DEPARTMENTS.map((d) => `consult:${d}`),
+    ...departments.map((d) => `consult:${d}`),
     ...LAB_TESTS.map((x) => `lab:${x.id}`),
     ...IMAGING_EXAMS.map((x) => `img:${x.id}`),
     ...medicineIds.map((id) => `med:${id}`),

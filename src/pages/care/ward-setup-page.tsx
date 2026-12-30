@@ -15,6 +15,7 @@ import { api, errorText } from "@/lib/hms-api"
 import { usePageTitle } from "@/lib/page-title"
 import { cn } from "@/lib/utils"
 import { WARD_KINDS, useWards, type Ward } from "./care"
+import { unitLabel } from "@/lib/departments"
 
 const NEW = "new"
 
@@ -91,9 +92,9 @@ export function WardSetupPage() {
                     )}
                   >
                     <td className="px-2 py-3">
-                      <div className="font-medium">{w.name}</div>
+                      <div className="font-medium">{unitLabel(w.name)}</div>
                       <div className="text-xs text-muted-foreground">
-                        {w.open ? w.where : t("wards.notTaking")}
+                        {w.open ? unitLabel(w.where) : t("wards.notTaking")}
                       </div>
                     </td>
                     <td className="px-2 py-3">{t(`wards.kind.${w.kind}`)}</td>

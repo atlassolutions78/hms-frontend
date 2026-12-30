@@ -49,7 +49,7 @@ import {
 import { api, errorText } from "@/lib/hms-api"
 import { usePageTitle } from "@/lib/page-title"
 import { fullName, patientNumber, usePatient } from "@/lib/patients"
-import { DEPARTMENTS } from "./departments"
+import { useDepartmentNames, unitLabel } from "@/lib/departments"
 import {
   APPOINTMENT_STATUSES,
   STATUS_TONE,
@@ -78,6 +78,7 @@ const isOverdue = (entry: IntakeEntry) =>
  *  record (?patient=…), the booking form opens for them. (The queue has
  *  its own page: src/pages/queue.) */
 export function AppointmentsPage() {
+  const departmentNames = useDepartmentNames()
   const { t } = useTranslation()
   usePageTitle(t("intake.appointments.title"))
   const navigate = useNavigate()
@@ -137,14 +138,14 @@ export function AppointmentsPage() {
   // Departments saved before the current list, so they can still be picked.
   const departments = useMemo(
     () => [
-      ...DEPARTMENTS,
+      ...departmentNames,
       ...new Set(
         entries.data
           ?.map((entry) => entry.department)
-          .filter((name) => !DEPARTMENTS.includes(name))
+          .filter((name) => !departmentNames.includes(name))
       ),
     ],
-    [entries.data]
+    [entries.data, departmentNames]
   )
 
   const rows = useMemo(() => {
@@ -260,7 +261,7 @@ export function AppointmentsPage() {
                   allLabel={t("intake.allDepartments")}
                   options={departments.map((name) => ({
                     value: name,
-                    label: name,
+                    label: unitLabel(name),
                   }))}
                 />
                 <FilterSelect

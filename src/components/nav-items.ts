@@ -1,15 +1,16 @@
 import {
   HeartPulse,
+  Siren,
   BedDouble,
   Building2,
   CalendarClock,
+  ClipboardList,
   CalendarCog,
   ChartColumn,
   FlaskConical,
   KeyRound,
   LayoutDashboard,
   ListOrdered,
-  Package,
   PackageOpen,
   Pill,
   Receipt,
@@ -20,9 +21,11 @@ import {
   UserCog,
   Users,
   Wallet,
+  Warehouse,
+  Wrench,
 } from "lucide-react"
 import type { NavItem, NavSection } from "@/components/nav-main"
-import { hasRole, type AuthContextProps } from "@/lib/auth"
+import { hasRole, ROLES, type AuthContextProps } from "@/lib/auth"
 
 /**
  * The whole sidebar, in order: flat links under section labels, with who
@@ -33,7 +36,13 @@ import { hasRole, type AuthContextProps } from "@/lib/auth"
 export const NAV_SECTIONS: NavSection[] = [
   {
     items: [
-      { title: "nav.dashboard", url: "/dashboard", icon: LayoutDashboard },
+      {
+        title: "nav.dashboard",
+        url: "/dashboard",
+        icon: LayoutDashboard,
+        // A store manager's home is their store.
+        roles: ROLES.filter((r) => r !== "storekeeper"),
+      },
     ],
   },
   {
@@ -63,10 +72,22 @@ export const NAV_SECTIONS: NavSection[] = [
     label: "nav.section.care",
     items: [
       {
+        title: "nav.departments",
+        url: "/departments",
+        icon: Building2,
+        roles: ["admin", "management", "doctor", "nurse", "reception"],
+      },
+      {
         title: "nav.triage",
         url: "/triage",
         icon: HeartPulse,
         roles: ["admin", "nurse"],
+      },
+      {
+        title: "nav.emergency",
+        url: "/emergency",
+        icon: Siren,
+        roles: ["admin", "nurse", "doctor", "reception"],
       },
       {
         title: "nav.opd",
@@ -99,7 +120,7 @@ export const NAV_SECTIONS: NavSection[] = [
       },
       {
         title: "nav.diagnostics.radiology",
-        url: "/radiology",
+        url: "/imaging",
         icon: ScanLine,
         roles: ["admin", "lab"],
       },
@@ -120,11 +141,28 @@ export const NAV_SECTIONS: NavSection[] = [
         icon: PackageOpen,
         roles: ["admin", "pharmacist"],
       },
+    ],
+  },
+  {
+    label: "nav.section.stores",
+    items: [
       {
-        title: "nav.inventory",
-        url: "/inventory",
-        icon: Package,
-        roles: ["admin", "pharmacist"],
+        title: "nav.requestSupplies",
+        url: "/supply-requests",
+        icon: ClipboardList,
+        roles: ROLES,
+      },
+      {
+        title: "nav.stores",
+        url: "/stores",
+        icon: Warehouse,
+        roles: ["admin", "storekeeper"],
+      },
+      {
+        title: "nav.equipment",
+        url: "/equipment",
+        icon: Wrench,
+        roles: ["admin", "storekeeper"],
       },
     ],
   },

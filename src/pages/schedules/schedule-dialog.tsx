@@ -24,7 +24,11 @@ import {
   type Schedule,
   type Weekday,
 } from "@/lib/schedule"
-import { DEPARTMENTS } from "@/pages/intake/departments"
+import {
+  useDepartmentNames,
+  useDepartments,
+  unitLabel,
+} from "@/lib/departments"
 
 const SLOT_LENGTHS = [10, 15, 20, 30, 40, 60]
 
@@ -55,6 +59,8 @@ export function ScheduleDialog({
   doctor: Doctor
   onClose: () => void
 }) {
+  const departmentNames = useDepartmentNames()
+  const departmentList = useDepartments()
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [schedule, setSchedule] = useState<Schedule>(
@@ -105,7 +111,16 @@ export function ScheduleDialog({
     }
   }
 
-  const otherDepartments = DEPARTMENTS.filter(
+  const servicesIn = (names: string[]) =>
+    (departmentList.data ?? [])
+      .filter((d) => names.includes(d.name))
+      .flatMap((d) => d.services)
+  const services = schedule.services ?? []
+  const otherServices = servicesIn(schedule.departments).filter(
+    (x) => !services.includes(x)
+  )
+
+  const otherDepartments = departmentNames.filter(
     (department) => !schedule.departments.includes(department)
   )
 
@@ -144,21 +159,25 @@ export function ScheduleDialog({
                   key={department}
                   className="flex items-center gap-1 rounded-full bg-accent py-1 pr-1 pl-3 text-sm"
                 >
-                  {department}
+                  {unitLabel(department)}
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-xs"
                     aria-label={t("schedules.dialog.removeDepartment", {
-                      name: department,
+                      name: unitLabel(department),
                     })}
-                    onClick={() =>
+                    onClick={() => {
+                      const dropped = servicesIn([department])
                       update({
                         departments: schedule.departments.filter(
                           (d) => d !== department
                         ),
+                        services: (schedule.services ?? []).filter(
+                          (x) => !dropped.includes(x)
+                        ),
                       })
-                    }
+                    }}
                   >
                     <X />
                   </Button>
@@ -172,13 +191,59 @@ export function ScheduleDialog({
                   disabled={!otherDepartments.length}
                   options={otherDepartments.map((department) => ({
                     value: department,
-                    label: department,
+                    label: unitLabel(department),
                   }))}
                   onChange={(department) =>
                     department &&
                     update({
                       departments: [...schedule.departments, department],
                     })
+                  }
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <span className="text-sm font-medium">
+              {t("schedules.dialog.services")}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {services.map((service) => (
+                <span
+                  key={service}
+                  className="flex items-center gap-1 rounded-full bg-muted py-1 pr-1 pl-3 text-sm"
+                >
+                  {unitLabel(service)}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={t("schedules.dialog.removeService", {
+                      name: unitLabel(service),
+                    })}
+                    onClick={() =>
+                      update({
+                        services: services.filter((x) => x !== service),
+                      })
+                    }
+                  >
+                    <X />
+                  </Button>
+                </span>
+              ))}
+              <div className="w-56">
+                <OptionSelect
+                  aria-label={t("schedules.dialog.addService")}
+                  value=""
+                  placeholder={`+ ${t("schedules.dialog.addService")}`}
+                  disabled={!otherServices.length}
+                  options={otherServices.map((service) => ({
+                    value: service,
+                    label: unitLabel(service),
+                  }))}
+                  onChange={(service) =>
+                    service && update({ services: [...services, service] })
                   }
                 />
               </div>

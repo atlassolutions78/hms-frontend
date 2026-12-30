@@ -15,11 +15,21 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { api, errorText } from "@/lib/hms-api"
+import {
+  DEPARTMENTS,
+  STORES,
+  type RequestFrom,
+  type StoreId,
+} from "@/lib/stores"
+import { cn } from "@/lib/utils"
 import { useWards } from "@/pages/care/care"
-import { useSupplies } from "./pharmacy"
+import { useSupplies } from "@/pages/pharmacy/pharmacy"
+import { useMyRequestFrom } from "@/pages/stores/stores"
+import { unitLabel } from "@/lib/departments"
 
-/** "Ask the store": a ward asks the pharmacy for gloves, syringes and the
- *  like. Medicines are not asked for here; they come from the ward chart. */
+/** "Request supplies": a ward or any department asks one of the stores for
+ *  gloves, bleach, paper and the like. The request goes to that store's
+ *  manager. Medicines are not asked for here; they come from the pharmacy. */
 export function AskStoreDialog({
   wardId,
   onClose,
@@ -30,8 +40,22 @@ export function AskStoreDialog({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const wards = useWards()
-  const supplies = useSupplies()
-  const [ward, setWard] = useState(wardId ?? "")
+  const [store, setStore] = useState<StoreId>("consumables")
+  const supplies = useSupplies(store)
+  const usual = useMyRequestFrom()
+  const [from, setFrom] = useState<RequestFrom | "">(
+    wardId ? `ward:${wardId}` : usual
+  )
+  const fromOptions = [
+    ...(wards.data ?? []).map((w) => ({
+      value: `ward:${w.id}`,
+      label: unitLabel(w.name),
+    })),
+    ...DEPARTMENTS.map((d) => ({
+      value: `dept:${d}`,
+      label: t(`stores.dept.${d}`),
+    })),
+  ]
   const [asked, setAsked] = useState<Record<string, string>>({})
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
@@ -41,7 +65,9 @@ export function AskStoreDialog({
     setError("")
     try {
       await api("supply-requests", {
-        ward,
+        store,
+        ward: from.startsWith("ward:") ? from.slice(5) : undefined,
+        department: from.startsWith("dept:") ? from.slice(5) : undefined,
         items: Object.entries(asked).map(([supplyId, n]) => ({
           supplyId,
           asked: n,
@@ -49,8 +75,9 @@ export function AskStoreDialog({
       })
       void queryClient.invalidateQueries({ queryKey: ["supply-requests"] })
       toast.success(
-        t("pharm.ask.sent", {
-          ward: wards.data?.find((w) => w.id === ward)?.name,
+        t("stores.ask.sent", {
+          store: t(`stores.name.${store}`),
+          from: fromOptions.find((o) => o.value === from)?.label,
         })
       )
       onClose()
@@ -66,18 +93,41 @@ export function AskStoreDialog({
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("pharm.ask.title")}</DialogTitle>
-          <DialogDescription>{t("pharm.ask.hint")}</DialogDescription>
+          <DialogDescription>{t("stores.ask.hint")}</DialogDescription>
         </DialogHeader>
-        <Field label={t("care.admit.ward")}>
+        <div
+          role="group"
+          aria-label={t("stores.ask.which")}
+          className="grid grid-cols-3 gap-0.5 rounded-full bg-muted p-1 ring-1 ring-border"
+        >
+          {STORES.map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={store === option}
+              onClick={() => {
+                setStore(option)
+                setAsked({})
+                setError("")
+              }}
+              className={cn(
+                "h-8 rounded-full px-2 text-[13px] font-semibold transition-colors focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none",
+                store === option
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:bg-background/60"
+              )}
+            >
+              {t(`stores.short.${option}`)}
+            </button>
+          ))}
+        </div>
+        <Field label={t("stores.ask.from")}>
           <OptionSelect
             className="border-input bg-card"
-            value={ward}
-            onChange={setWard}
+            value={from}
+            onChange={(v) => setFrom(v as RequestFrom)}
             placeholder={t("pharm.receive.pick")}
-            options={(wards.data ?? []).map((w) => ({
-              value: w.id,
-              label: w.name,
-            }))}
+            options={fromOptions}
           />
         </Field>
         <div className="flex flex-col">

@@ -32,13 +32,13 @@ export function ageOnDate(birthDate: string, today: string) {
   )
 }
 
-/** "+250788…" → its region and the digits after the calling code.
- *  Rwanda when there's no number yet. */
+/** "+243812…" → its region and the digits after the calling code.
+ *  Congo (DRC) when there's no number yet. */
 export function splitTelephone(value = "") {
   const compact = value.trim().replace(/[\s().-]/g, "")
   const code = callingCodes.find(({ code }) => compact.startsWith(code))
   const digits = code ? compact.slice(code.code.length) : compact
-  const region = code?.code === "+1" ? "US" : (code?.region ?? "RW")
+  const region = code?.code === "+1" ? "US" : (code?.region ?? "CD")
   return { region, digits: /^\d+$/.test(digits) ? digits : "" }
 }
 

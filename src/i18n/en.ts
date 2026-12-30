@@ -10,6 +10,7 @@ import enPharmacy from "./pharmacy/en.json"
 import enQueue from "./queue/en.json"
 import enSchedules from "./schedules/en.json"
 import enShared from "./shared/en.json"
+import enStores from "./stores/en.json"
 
 // Every en string, merged from each feature's folder into the one flat
 // `translation` namespace. Loaded on its own, so only the language in use
@@ -27,4 +28,5 @@ export default {
   ...enQueue,
   ...enSchedules,
   ...enShared,
+  ...enStores,
 }

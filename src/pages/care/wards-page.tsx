@@ -25,8 +25,9 @@ import {
   type Bed,
   type BedMap,
 } from "./care"
-import { AskStoreDialog } from "@/pages/pharmacy/ask-store-dialog"
+import { AskStoreDialog } from "@/pages/stores/ask-store-dialog"
 import { DischargeDialog } from "./discharge-dialog"
+import { unitLabel } from "@/lib/departments"
 
 const CLOSE_REASONS = [0, 1, 2, 3]
 
@@ -129,7 +130,7 @@ export function WardsPage() {
               aria-pressed={on}
               onClick={() => setParams({ ward: w.id }, { replace: true })}
             >
-              {w.name}
+              {unitLabel(w.name)}
               <span
                 className={cn(
                   "rounded-full px-2 py-0.5 text-xs",
@@ -219,10 +220,16 @@ function WardView({ map }: { map: BedMap }) {
         <Card className="min-w-0 flex-[999_1_30rem] gap-4 p-5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="font-semibold">
-              {t("wards.wardBeds", { name: map.name, count: map.beds.length })}
+              {t("wards.wardBeds", {
+                name: unitLabel(map.name),
+                count: map.beds.length,
+              })}
             </h3>
             <span className="text-xs text-muted-foreground">
-              {[map.where, t("wards.nurseInCharge", { name: map.nurse })]
+              {[
+                unitLabel(map.where),
+                t("wards.nurseInCharge", { name: map.nurse }),
+              ]
                 .filter(Boolean)
                 .join(" · ")}
             </span>
@@ -444,7 +451,7 @@ function BedPanel({
     }
   }
 
-  const label = t("wards.bedOf", { ward: map.name, n: bed.n })
+  const label = t("wards.bedOf", { ward: unitLabel(map.name), n: bed.n })
   return (
     <Card className="flex-[1_1_18rem] gap-4 p-5 lg:max-w-sm">
       <div className="flex items-center justify-between gap-2">

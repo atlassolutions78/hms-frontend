@@ -56,7 +56,14 @@ export function IdCard({
       label: t("roster.bloodGroup"),
       value: bloodGroupLabel(patient.bloodGroup),
     },
-    { label: t("patients.card.age"), value: age },
+    {
+      label: t("patients.card.age"),
+      // An unidentified patient's age was guessed at the door.
+      value:
+        patient.unidentified && age !== undefined
+          ? t("patients.identify.aboutAge", { age })
+          : age,
+    },
     { label: t("patients.card.sex"), value: sex },
   ]
 
@@ -154,7 +161,7 @@ export function IdCard({
         </dl>
 
         <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-sidebar-foreground/12 pt-3.5 text-xs text-sidebar-foreground/75">
-          {patient.dateOfBirth && (
+          {patient.dateOfBirth && !patient.unidentified && (
             <span>
               {t("patients.card.born", {
                 date: formatKigaliDate(patient.dateOfBirth),

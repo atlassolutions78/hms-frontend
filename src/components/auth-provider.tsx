@@ -7,8 +7,15 @@ import { useTranslation } from "react-i18next"
 import { ProgressBar } from "@/components/progress-bar"
 import { Button } from "@/components/ui/button"
 import { AuthContext, fromBackendRole, type AuthContextProps } from "@/lib/auth"
-import { errorText } from "@/lib/hms-api"
-import { SESSION_KEY, signOut, useSession } from "@/lib/session"
+import { api, errorText } from "@/lib/hms-api"
+import {
+  SESSION_KEY,
+  actAs,
+  signOut,
+  stopActing,
+  useSession,
+  type Staff,
+} from "@/lib/session"
 import { useSettings } from "@/lib/settings"
 
 /** Renders its children once someone is signed in. Everyone else goes to
@@ -84,6 +91,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     navigate("/login")
   }
 
+  // Becoming someone else, or yourself again: nothing loaded for the
+  // previous person is kept, and their page may not be allowed, so the
+  // dashboard opens.
+  async function switchTo(change: () => Promise<unknown>) {
+    await change()
+    queryClient.clear()
+    await queryClient.fetchQuery({
+      queryKey: SESSION_KEY,
+      queryFn: () => api<Staff>("session"),
+    })
+    navigate("/dashboard")
+  }
+
   const auth: AuthContextProps = {
     user: {
       id: staff.id,
@@ -91,8 +111,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email: staff.email,
       role: fromBackendRole(staff.role),
       doctorId: staff.doctorId,
+      stores: staff.stores,
+      equipment: staff.equipment,
+      worksIn: staff.worksIn,
+      label: staff.label,
     },
     logout,
+    actingAs: {
+      realUser: staff.realUser,
+      allowed: !!staff.canActAs,
+      start: (userId) => switchTo(() => actAs(userId)),
+      stop: () => switchTo(stopActing),
+    },
   }
   return <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>
 }

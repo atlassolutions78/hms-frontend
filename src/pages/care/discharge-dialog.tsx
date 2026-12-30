@@ -21,6 +21,7 @@ import {
   type PickedMedicine,
 } from "@/pages/pharmacy/medicine-picker"
 import type { Admission } from "./care"
+import { unitLabel } from "@/lib/departments"
 
 const NONE = "none"
 const FOLLOW_UP_DAYS = [7, 14, 28]
@@ -68,7 +69,7 @@ export function DischargeDialog({
       toast.success(
         t("care.discharge.done", {
           name: admission.patientName,
-          ward: admission.wardName,
+          ward: unitLabel(admission.wardName),
           bed: admission.bed,
         })
       )
@@ -91,7 +92,7 @@ export function DischargeDialog({
             </DialogTitle>
             <DialogDescription>
               {t("care.discharge.description", {
-                ward: admission.wardName,
+                ward: unitLabel(admission.wardName),
                 bed: admission.bed,
               })}
             </DialogDescription>

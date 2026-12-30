@@ -1,5 +1,5 @@
-import type { ReactNode } from "react"
-import { Clock } from "lucide-react"
+import { useMemo, useRef, useState, type ReactNode } from "react"
+import { Check, ChevronDown, Clock, Search } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import {
   Select,
@@ -8,7 +8,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
+
+/** Lists longer than this get a search box. */
+const SEARCH_FROM = 9
 
 export type Option = { value: string; label: string }
 
@@ -37,6 +47,19 @@ export function OptionSelect({
   className?: string
   "aria-label"?: string
 }) {
+  if (options.length >= SEARCH_FROM)
+    return (
+      <SearchSelect
+        value={value}
+        onChange={onChange}
+        options={options}
+        placeholder={placeholder}
+        disabled={disabled}
+        icon={icon}
+        className={className}
+        aria-label={ariaLabel}
+      />
+    )
   return (
     <Select
       value={value || null}
@@ -60,6 +83,144 @@ export function OptionSelect({
         ))}
       </SelectContent>
     </Select>
+  )
+}
+
+/** OptionSelect for a long list: the same field, with a search box at the
+ *  top of the list. Arrow keys move, Enter picks. */
+function SearchSelect({
+  value,
+  onChange,
+  options,
+  placeholder,
+  disabled,
+  icon,
+  className,
+  "aria-label": ariaLabel,
+}: Parameters<typeof OptionSelect>[0]) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState("")
+  const [active, setActive] = useState(0)
+  const list = useRef<HTMLDivElement>(null)
+  const selected = options.find((option) => option.value === value)
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return q
+      ? options.filter((option) => option.label.toLowerCase().includes(q))
+      : options
+  }, [options, search])
+
+  const close = (next: boolean) => {
+    setOpen(next)
+    setSearch("")
+    setActive(
+      Math.max(
+        0,
+        options.findIndex((option) => option.value === value)
+      )
+    )
+  }
+  const choose = (option: Option) => {
+    onChange(option.value)
+    close(false)
+  }
+  const move = (step: number) => {
+    const next = Math.min(Math.max(active + step, 0), filtered.length - 1)
+    setActive(next)
+    list.current
+      ?.querySelector(`[data-index="${next}"]`)
+      ?.scrollIntoView({ block: "nearest" })
+  }
+
+  return (
+    <Popover open={open} onOpenChange={close}>
+      <PopoverTrigger
+        disabled={disabled}
+        render={
+          <Button
+            type="button"
+            variant="field"
+            aria-label={ariaLabel}
+            className={cn("w-full justify-between font-normal", className)}
+          />
+        }
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          {icon}
+          <span
+            className={cn("truncate", !selected && "text-muted-foreground")}
+          >
+            {selected?.label ?? placeholder}
+          </span>
+        </span>
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-(--anchor-width) max-w-(--available-width) min-w-56 gap-0 p-0"
+      >
+        <div className="border-b p-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              autoFocus
+              aria-label={t("common.searchList")}
+              placeholder={t("common.searchList")}
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value)
+                setActive(0)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown") move(1)
+                else if (event.key === "ArrowUp") move(-1)
+                else if (event.key === "Enter" && filtered[active])
+                  choose(filtered[active])
+                else return
+                event.preventDefault()
+              }}
+              className="h-8 pl-8"
+            />
+          </div>
+        </div>
+        <div
+          ref={list}
+          role="listbox"
+          aria-label={ariaLabel}
+          className="max-h-64 overflow-y-auto p-1"
+        >
+          {filtered.length ? (
+            filtered.map((option, index) => {
+              const isSelected = option.value === value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  data-index={index}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => choose(option)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-sm",
+                    index === active && "bg-muted",
+                    isSelected && "font-medium"
+                  )}
+                >
+                  <span className="flex-1 truncate">{option.label}</span>
+                  {isSelected && <Check className="size-3.5 shrink-0" />}
+                </button>
+              )
+            })
+          ) : (
+            <p className="px-2 py-4 text-center text-sm text-muted-foreground">
+              {t("common.noMatches")}
+            </p>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }
 

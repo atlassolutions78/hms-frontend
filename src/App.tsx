@@ -11,6 +11,7 @@ import { UserPage } from "@/pages/admin/user-page"
 import { UsersPage } from "@/pages/admin/users-page"
 import { AdmissionsPage } from "@/pages/care/admissions-page"
 import { TriagePage } from "@/pages/care/triage-page"
+import { EmergencyBoardPage } from "@/pages/care/emergency-board-page"
 import { OpdPage } from "@/pages/care/opd-page"
 import { StayPage } from "@/pages/care/stay-page"
 import { WardSetupPage } from "@/pages/care/ward-setup-page"
@@ -22,6 +23,8 @@ import { ClaimPage } from "@/pages/billing/claim-page"
 import { PaymentsPage } from "@/pages/billing/payments-page"
 import { PricesPage } from "@/pages/billing/prices-page"
 import { ReportsPage } from "@/pages/billing/reports-page"
+import { DepartmentsPage } from "@/pages/departments/departments-page"
+import { DepartmentPage } from "@/pages/departments/department-page"
 import { DashboardPage } from "@/pages/dashboard/index"
 import { AppointmentsPage } from "@/pages/intake/intake-page"
 import LoginPage from "@/pages/login"
@@ -33,11 +36,15 @@ import { LabPage } from "@/pages/diagnostics/lab-page"
 import { RadiologyPage } from "@/pages/diagnostics/radiology-page"
 import { ResultsPage } from "@/pages/diagnostics/results-page"
 import { DispensingPage } from "@/pages/pharmacy/dispensing-page"
-import { InventoryPage } from "@/pages/pharmacy/inventory-page"
 import { PreparePage } from "@/pages/pharmacy/prepare-page"
 import { StockPage } from "@/pages/pharmacy/stock-page"
 import { QueuePage } from "@/pages/queue/queue-page"
 import { SchedulesPage } from "@/pages/schedules/schedules-page"
+import { EquipmentPage } from "@/pages/equipment/equipment-page"
+import { GroupPage } from "@/pages/equipment/group-page"
+import { StorePage } from "@/pages/stores/store-page"
+import { RequestsPage } from "@/pages/stores/requests-page"
+import { StoresPage } from "@/pages/stores/stores-page"
 
 /** Who works the front desk. The API allows administrators and
  *  receptionists; doctors and nurses join once the backend has them. */
@@ -50,14 +57,18 @@ const BUILT = [
   "/appointments",
   "/queue",
   "/triage",
+  "/emergency",
+  "/departments",
   "/opd",
   "/ipd/admissions",
   "/ipd/wards",
   "/laboratory",
-  "/radiology",
+  "/imaging",
   "/pharmacy/dispensing",
   "/pharmacy/stock",
-  "/inventory",
+  "/stores",
+  "/supply-requests",
+  "/equipment",
   "/admin/schedules",
   "/admin/users",
   "/admin/roles",
@@ -72,6 +83,15 @@ const guarded = (element: React.ReactNode) => (
   <RequireRole roles={FRONT_DESK}>{element}</RequireRole>
 )
 
+/** Who sees the departments and their services. */
+const DEPARTMENT_VIEWERS: Role[] = [
+  "admin",
+  "management",
+  "doctor",
+  "nurse",
+  "reception",
+]
+
 /** Who looks after patients: doctors, nurses and administrators. */
 const CARE: Role[] = ["admin", "doctor", "nurse"]
 const labOnly = (element: React.ReactNode) => (
@@ -80,6 +100,11 @@ const labOnly = (element: React.ReactNode) => (
 
 const pharmacyOnly = (element: React.ReactNode) => (
   <RequireRole roles={["admin", "pharmacist"]}>{element}</RequireRole>
+)
+
+/** The stores: administrators and the store managers. */
+const storesOnly = (element: React.ReactNode) => (
+  <RequireRole roles={["admin", "storekeeper"]}>{element}</RequireRole>
 )
 
 /** Who sees bills: the cashiers, the front desk and managers. */
@@ -142,6 +167,30 @@ export default function App() {
               </RequireRole>
             }
           />
+          <Route
+            path="/emergency"
+            element={
+              <RequireRole roles={["admin", "nurse", "doctor", "reception"]}>
+                <EmergencyBoardPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="/departments"
+            element={
+              <RequireRole roles={DEPARTMENT_VIEWERS}>
+                <DepartmentsPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="/departments/:code"
+            element={
+              <RequireRole roles={DEPARTMENT_VIEWERS}>
+                <DepartmentPage />
+              </RequireRole>
+            }
+          />
           <Route path="/opd" element={careOnly(<OpdPage />)} />
           <Route path="/opd/visits/:id" element={careOnly(<VisitPage />)} />
           <Route
@@ -152,7 +201,11 @@ export default function App() {
           <Route path="/ipd/wards" element={careOnly(<WardsPage />)} />
           <Route path="/laboratory" element={labOnly(<LabPage />)} />
           <Route path="/laboratory/:id" element={labOnly(<ResultsPage />)} />
-          <Route path="/radiology" element={labOnly(<RadiologyPage />)} />
+          <Route path="/imaging" element={labOnly(<RadiologyPage />)} />
+          <Route
+            path="/radiology"
+            element={<Navigate to="/imaging" replace />}
+          />
           <Route
             path="/pharmacy/dispensing"
             element={pharmacyOnly(<DispensingPage />)}
@@ -162,7 +215,17 @@ export default function App() {
             element={pharmacyOnly(<PreparePage />)}
           />
           <Route path="/pharmacy/stock" element={pharmacyOnly(<StockPage />)} />
-          <Route path="/inventory" element={pharmacyOnly(<InventoryPage />)} />
+          <Route path="/stores" element={storesOnly(<StoresPage />)} />
+          {/* Any department can ask the stores. */}
+          <Route path="/supply-requests" element={<RequestsPage />} />
+          <Route path="/stores/:store" element={storesOnly(<StorePage />)} />
+          <Route path="/equipment" element={storesOnly(<EquipmentPage />)} />
+          <Route path="/equipment/:group" element={storesOnly(<GroupPage />)} />
+          {/* The old address, from when supplies were the pharmacy's. */}
+          <Route
+            path="/inventory"
+            element={<Navigate to="/stores" replace />}
+          />
           <Route
             path="/billing/bills"
             element={billing(BILLS, <BillsPage />)}

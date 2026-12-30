@@ -3,6 +3,7 @@
  * doctor's picker and the pharmacy share (how much to give, what the label
  * says). The fake API seeds its stock from here.
  */
+import type { StoreId } from "./stores"
 
 /** How a medicine is counted out. */
 export const FORMS = [
@@ -17,6 +18,33 @@ export const FORMS = [
   "cream",
 ] as const
 export type Form = (typeof FORMS)[number]
+
+/** How a medicine is given, for grouping at the pharmacy. */
+export const ROUTES = ["injectable", "oral", "cream", "other"] as const
+export type Route = (typeof ROUTES)[number]
+
+const ROUTE_OF: Record<Form, Route> = {
+  injection: "injectable",
+  infusion: "injectable",
+  pen: "injectable",
+  tablet: "oral",
+  capsule: "oral",
+  syrup: "oral",
+  sachet: "oral",
+  cream: "cream",
+  inhaler: "other",
+}
+
+/** Injectable, per os (by mouth) or cream; "other" when the form is unknown. */
+export const routeOf = (form?: Form): Route => (form ? ROUTE_OF[form] : "other")
+
+/** Items in route order: injectable first, then per os, cream, other. */
+export function byRoute<T>(items: T[], formOf: (item: T) => Form | undefined) {
+  return ROUTES.map((route) => ({
+    route,
+    items: items.filter((item) => routeOf(formOf(item)) === route),
+  })).filter((group) => group.items.length > 0)
+}
 
 /** Forms given whole: one bottle, one inhaler, one tube. */
 export const PACK_FORMS: Form[] = ["syrup", "inhaler", "pen", "cream"]
@@ -310,8 +338,18 @@ export function matchMedicine(text: string, list: Medicine[] = MEDICINES) {
   })
 }
 
-/** Things that are not medicines, kept by the pharmacy for the wards. */
-export const SUPPLY_UNITS = ["piece", "box100", "pack100", "roll"] as const
+/** Things that are not medicines, kept in the stores for the wards
+ *  (see src/lib/stores.ts). */
+export const SUPPLY_UNITS = [
+  "piece",
+  "box100",
+  "pack100",
+  "roll",
+  "bottle",
+  "pack",
+  "ream",
+  "box",
+] as const
 export type SupplyUnit = (typeof SUPPLY_UNITS)[number]
 
 export type Supply = {
@@ -319,24 +357,44 @@ export type Supply = {
   name: string
   unit: SupplyUnit
   min: number
+  store: StoreId
 }
 
+const item = (
+  store: StoreId,
+  id: string,
+  name: string,
+  unit: SupplyUnit,
+  min: number
+): Supply => ({ id, name, unit, min, store })
+
 export const SUPPLIES: Supply[] = [
-  {
-    id: "gloves-m",
-    name: "Examination gloves, medium",
-    unit: "box100",
-    min: 20,
-  },
-  { id: "syringe-5", name: "Syringe 5 ml", unit: "piece", min: 800 },
-  { id: "cannula-20", name: "IV cannula 20G", unit: "piece", min: 100 },
-  { id: "gauze", name: "Gauze swabs 10×10 cm", unit: "pack100", min: 30 },
-  { id: "giving-set", name: "Giving set (IV line)", unit: "piece", min: 50 },
-  { id: "catheter-16", name: "Urinary catheter 16Fr", unit: "piece", min: 10 },
-  { id: "tape", name: "Adhesive tape 2.5 cm", unit: "roll", min: 40 },
+  // Medical consumables
+  item("consumables", "gloves-m", "Examination gloves, medium", "box100", 20),
+  item("consumables", "syringe-5", "Syringe 5 ml", "piece", 800),
+  item("consumables", "cannula-20", "IV cannula 20G", "piece", 100),
+  item("consumables", "gauze", "Gauze swabs 10×10 cm", "pack100", 30),
+  item("consumables", "giving-set", "Giving set (IV line)", "piece", 50),
+  item("consumables", "catheter-16", "Urinary catheter 16Fr", "piece", 10),
+  item("consumables", "tape", "Adhesive tape 2.5 cm", "roll", 40),
+  // Hygiene and cleaning
+  item("hygiene", "bleach", "Bleach 1 L", "bottle", 40),
+  item("hygiene", "soap", "Liquid hand soap 5 L", "bottle", 12),
+  item("hygiene", "floor-cleaner", "Floor cleaner 5 L", "bottle", 8),
+  item("hygiene", "bin-bags", "Rubbish bags, large (50)", "pack", 20),
+  item("hygiene", "mop", "Mop head", "piece", 10),
+  item("hygiene", "broom", "Broom", "piece", 6),
+  item("hygiene", "bucket", "Bucket 10 L", "piece", 6),
+  // Office supplies
+  item("office", "paper-a4", "Paper A4 (500 sheets)", "ream", 30),
+  item("office", "pens", "Ballpoint pens, blue (50)", "box", 5),
+  item("office", "register", "Register book, 200 pages", "piece", 10),
+  item("office", "binder", "Lever arch file", "piece", 15),
+  item("office", "toner", "Printer toner, black", "piece", 4),
+  item("office", "forms", "Patient form pads (100)", "pack", 20),
 ]
 
-export const SUPPLIERS = ["rms", "army", "other"] as const
+export const SUPPLIERS = ["kemsa", "army", "other"] as const
 
 /** The months left before a batch's expiry month ends. */
 export function daysToExpiry(expiry: string, now = new Date()) {

@@ -4,7 +4,10 @@ import { Plus, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { ErrorNote, Field } from "@/components/field"
+import { DatePicker } from "@/components/date-picker"
+import { MonthPicker } from "@/components/month-picker"
 import { OptionSelect } from "@/components/option-select"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -18,6 +21,7 @@ import { Input } from "@/components/ui/input"
 import { api, errorText } from "@/lib/hms-api"
 import { SUPPLIERS, daysToExpiry } from "@/lib/medicines"
 import { kigaliDate } from "@/lib/patients"
+import type { StoreId } from "@/lib/stores"
 import { cn } from "@/lib/utils"
 import {
   STOCK_KEYS,
@@ -35,19 +39,22 @@ const SHORT_DAYS = 180
 
 /**
  * "Receive a delivery": what is on the supplier's delivery note. Medicines
- * come in batches with an expiry; ward supplies are only counted.
+ * come in batches with an expiry; a store's supplies are only counted.
  */
 export function ReceiveDialog({
   kind,
+  store,
   onClose,
 }: {
   kind: "medicine" | "supply"
+  /** For supplies: the store the delivery goes into. */
+  store?: StoreId
   onClose: () => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const medicines = useMedicines()
-  const supplies = useSupplies(kind === "supply")
+  const supplies = useSupplies(store, kind === "supply")
   const items: (MedicineRow | SupplyRow)[] =
     (kind === "medicine" ? medicines.data : supplies.data) ?? []
   const [supplier, setSupplier] = useState<string>(SUPPLIERS[0])
@@ -94,6 +101,7 @@ export function ReceiveDialog({
     try {
       const result = await api<{ lines: number; units: number }>("deliveries", {
         kind,
+        store,
         supplier,
         note,
         date,
@@ -116,12 +124,12 @@ export function ReceiveDialog({
   }
 
   const cols = medicine
-    ? "sm:grid-cols-[2.2fr_1.1fr_1.1fr_0.8fr_32px]"
+    ? "sm:grid-cols-[2fr_1fr_1.5fr_0.8fr_32px]"
     : "sm:grid-cols-[3fr_1fr_32px]"
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("pharm.receive.title")}</DialogTitle>
           <DialogDescription>{t("pharm.receive.hint")}</DialogDescription>
@@ -146,12 +154,10 @@ export function ReceiveDialog({
             />
           </Field>
           <Field label={t("pharm.receive.on")}>
-            <Input
-              className="border-input bg-card"
-              type="date"
+            <DatePicker
               value={date}
-              max={kigaliDate()}
-              onChange={(e) => setDate(e.target.value)}
+              maxDate={new Date(kigaliDate())}
+              onChange={setDate}
             />
           </Field>
         </div>
@@ -198,17 +204,13 @@ export function ReceiveDialog({
                     />
                   )}
                   {medicine && (
-                    <Input
-                      type="month"
+                    <MonthPicker
                       aria-label={t("pharm.prepare.expires")}
                       value={l.expiry}
-                      className={cn(
-                        "border-input bg-card",
-                        short && "border-brand-gold font-semibold"
-                      )}
-                      onChange={(e) =>
-                        setLine(index, { expiry: e.target.value })
-                      }
+                      fromYear={new Date().getFullYear()}
+                      toYear={new Date().getFullYear() + 10}
+                      className={cn(short && "border-brand-gold font-semibold")}
+                      onChange={(expiry) => setLine(index, { expiry })}
                     />
                   )}
                   <Input
@@ -270,11 +272,10 @@ export function ReceiveDialog({
         </div>
 
         <label className="flex cursor-pointer items-start gap-2.5 text-[13px]">
-          <input
-            type="checkbox"
+          <Checkbox
+            className="mt-0.5"
             checked={counted}
-            onChange={(e) => setCounted(e.target.checked)}
-            className="mt-0.5 size-4.5 accent-primary"
+            onCheckedChange={(checked) => setCounted(!!checked)}
           />
           {t("pharm.receive.counted")}
         </label>

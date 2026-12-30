@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { api } from "@/lib/hms-api"
 import { rangeOf, type ResultField, type Results } from "@/lib/tests"
+import { unitLabel } from "@/lib/departments"
 
 export type OrderStatus =
   | "ordered"
@@ -112,7 +113,9 @@ export function useAlerts(enabled = true) {
 /** Where the order came from: "Medical ward · Bed 12" or "OPD · GM-014". */
 export function placeOf(o: TestOrder, opd: string, bed: (n: number) => string) {
   if (o.wardName)
-    return [o.wardName, o.bed && bed(o.bed)].filter(Boolean).join(" · ")
+    return [unitLabel(o.wardName), o.bed && bed(o.bed)]
+      .filter(Boolean)
+      .join(" · ")
   return [opd, o.ticket].filter(Boolean).join(" · ")
 }
 

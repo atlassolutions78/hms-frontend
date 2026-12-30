@@ -1,10 +1,11 @@
 import { AuthContext } from "@/lib/auth"
-import { requiresTriage, EMERGENCY } from "./departments"
+import { EMERGENCY, TRIAGE } from "./departments"
 import { useContext, useState, type FormEvent } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { parseISO } from "date-fns"
-import { X } from "lucide-react"
+import { Search, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import type { TFunction } from "i18next"
 import { toast } from "sonner"
 import { DatePicker } from "@/components/date-picker"
 import { ErrorNote, Field } from "@/components/field"
@@ -27,15 +28,24 @@ import {
   useDoctors,
 } from "@/lib/doctors"
 import { api, errorText, type Patient } from "@/lib/hms-api"
-import { fullName, patientNumber } from "@/lib/patients"
+import { ageOnDate, fullName, patientNumber } from "@/lib/patients"
+import { bloodGroupLabel, rankLabel } from "@/lib/roster"
 import { kigaliDate, kigaliMinutes, type Slot } from "@/lib/schedule"
 import { cn } from "@/lib/utils"
 import { ticketPreview, useTodayQueue } from "@/pages/queue/queue"
-import { DEPARTMENTS } from "./departments"
+import { useDepartmentNames, unitLabel } from "@/lib/departments"
 import type { IntakeEntry, IntakeMode } from "./intake"
 
 /** Who the booking or check-in is for. */
-export type PickedPatient = { id: string; name: string; number: number }
+export type PickedPatient = {
+  id: string
+  name: string
+  number: number
+  /** Rank, as mms records it, for soldiers. */
+  rank?: string
+  /** Sex, age, blood group, unit and phone, ready to show. */
+  facts?: string[]
+}
 
 /** What a click on the calendar fills in. */
 export type BookingPreset = {
@@ -78,6 +88,7 @@ export function IntakeFormDialog({
   editing?: IntakeEntry
   preset?: BookingPreset
 }) {
+  const departmentNames = useDepartmentNames()
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const appointments = mode === "appointments"
@@ -116,18 +127,29 @@ export function IntakeFormDialog({
   // A walk-in: urgent ones go to the top of the list, with a reason.
   const auth = useContext(AuthContext)
   const [urgent, setUrgent] = useState(false)
+  // Where a walk-in goes: triage (the nurse picks the department) or,
+  // for someone in danger, straight to the Emergency Department.
+  const [route, setRoute] = useState<"triage" | "emergency">("triage")
+  const emergency = route === "emergency"
+  // An emergency patient nobody can name yet: a temporary record is made
+  // from their sex and a guessed age, and completed later.
+  const [unknown, setUnknown] = useState(false)
+  const [unknownSex, setUnknownSex] = useState("")
+  const [unknownAge, setUnknownAge] = useState("")
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
 
   const doctors = useDoctors()
   const queue = useTodayQueue()
-  const preview =
-    !appointments && department
-      ? ticketPreview(queue.data, doctors.data, department, urgent)
-      : undefined
+  // A walk-in goes to triage, where the nurse chooses the department, or
+  // to the Emergency Department.
+  const walkInTo = emergency ? EMERGENCY : TRIAGE
+  const preview = !appointments
+    ? ticketPreview(queue.data, doctors.data, walkInTo, urgent || emergency)
+    : undefined
   const departmentDoctors = doctorsIn(doctors.data, department)
   const departments = [
-    ...(appointments ? bookableDepartments(doctors.data) : DEPARTMENTS),
+    ...(appointments ? bookableDepartments(doctors.data) : departmentNames),
   ]
   if (editing && department && !departments.includes(department))
     departments.push(department)
@@ -157,19 +179,20 @@ export function IntakeFormDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!picked) {
+    const quick = !picked && unknown && emergency && !appointments
+    if (!picked && !quick) {
       setError(t("intake.form.pickPatientFirst"))
+      return
+    }
+    if (quick && (!unknownSex || unknownAge === "")) {
+      setError(t("intake.unknown.required"))
       return
     }
     if (appointments && !chosen) {
       setError(t("intake.form.pickTime"))
       return
     }
-    if (!appointments && !department) {
-      setError(t("intake.selectDepartment"))
-      return
-    }
-    if (!appointments && urgent && !reason.trim()) {
+    if (!appointments && (urgent || emergency) && !reason.trim()) {
       setError(t("queue.reasonRequired"))
       return
     }
@@ -180,27 +203,46 @@ export function IntakeFormDialog({
           startsAt: chosen,
           reason: reason.trim() || undefined,
         }
-      : { department, urgentReason: urgent ? reason.trim() : undefined }
+      : emergency
+        ? { department: EMERGENCY, urgentReason: reason.trim() }
+        : { urgentReason: urgent ? reason.trim() : undefined }
 
     setPending(true)
     setError("")
     try {
+      let who = picked
+      if (!who) {
+        const created = await api<Patient>("patients", {
+          unidentified: true,
+          gender: unknownSex,
+          approximateAge: Number(unknownAge),
+        })
+        who = pickedFrom(t, created)
+        setPicked(who)
+        setUnknown(false)
+      }
       if (editing) await api(`appointments/${editing.id}`, details, "PATCH")
       const saved = editing
         ? undefined
         : await api<{ ticket?: string }>(mode, {
             ...details,
-            patientId: picked.id,
+            patientId: who.id,
           })
-      for (const key of ["appointments", "queue", "intake-history", "slots"])
+      for (const key of [
+        "appointments",
+        "queue",
+        "intake-history",
+        "slots",
+        "patients",
+      ])
         void queryClient.invalidateQueries({ queryKey: [key] })
       toast.success(
         editing
-          ? t("intake.toast.rescheduled", { name: picked.name })
+          ? t("intake.toast.rescheduled", { name: who.name })
           : appointments
-            ? t("intake.toast.booked", { name: picked.name })
+            ? t("intake.toast.booked", { name: who.name })
             : t("queue.toast.walkedIn", {
-                name: picked.name,
+                name: who.name,
                 ticket: saved?.ticket,
               })
       )
@@ -228,14 +270,43 @@ export function IntakeFormDialog({
           className="flex flex-col gap-4"
           onSubmit={(event) => void submit(event)}
         >
+          {!appointments && (
+            <div className="flex flex-col gap-2">
+              <Segmented
+                label={t("intake.form.sendTo")}
+                value={route}
+                options={(["triage", "emergency"] as const).map((option) => ({
+                  value: option,
+                  label: t(`intake.form.route.${option}`),
+                }))}
+                onChange={setRoute}
+              />
+              <p className="text-sm font-medium text-primary">
+                {t(
+                  emergency ? "intake.form.emergencyHint" : "triage.walkInHint"
+                )}
+              </p>
+            </div>
+          )}
+
+          {!appointments && emergency && !picked && (
+            <Segmented
+              label={t("intake.unknown.kind")}
+              value={unknown ? "unknown" : "registered"}
+              options={[
+                { value: "registered", label: t("intake.unknown.registered") },
+                { value: "unknown", label: t("intake.unknown.title") },
+              ]}
+              onChange={(next) => {
+                setError("")
+                setUnknown(next === "unknown")
+              }}
+            />
+          )}
+
           {picked ? (
             <div className="flex items-center justify-between gap-3 rounded-xl border px-3 py-2">
-              <div>
-                <div className="text-sm font-medium">{picked.name}</div>
-                <div className="font-mono text-xs text-muted-foreground">
-                  {patientNumber(picked.number)}
-                </div>
-              </div>
+              <PatientSummary patient={picked} />
               {!fixed && (
                 <Button
                   type="button"
@@ -251,51 +322,60 @@ export function IntakeFormDialog({
                 </Button>
               )}
             </div>
+          ) : unknown && emergency ? (
+            <UnknownPatient
+              sex={unknownSex}
+              age={unknownAge}
+              onSex={setUnknownSex}
+              onAge={setUnknownAge}
+            />
           ) : (
             <PatientPicker onPick={setPicked} />
           )}
 
-          <div className={appointments ? "grid gap-3 sm:grid-cols-2" : ""}>
-            <Field label={t("intake.department")} required>
-              <OptionSelect
-                value={department}
-                placeholder={t("intake.selectDepartment")}
-                options={departments.map((name) => ({
-                  value: name,
-                  label: name,
-                }))}
-                onChange={(next) => {
-                  setDepartment(next)
-                  if (
-                    !doctorsIn(doctors.data, next).some(
-                      (d) => String(d.id) === doctorId
-                    )
-                  )
-                    setDoctorId("")
-                  setStartsAt("")
-                }}
-              />
-            </Field>
-            {appointments && (
-              <Field label={t("intake.form.doctorOptional")}>
+          {appointments && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t("intake.department")} required>
                 <OptionSelect
-                  value={doctorId || ANY_DOCTOR}
-                  disabled={!department}
-                  options={[
-                    { value: ANY_DOCTOR, label: t("intake.anyDoctor") },
-                    ...departmentDoctors.map((doctor) => ({
-                      value: String(doctor.id),
-                      label: doctorName(doctor),
-                    })),
-                  ]}
+                  value={department}
+                  placeholder={t("intake.selectDepartment")}
+                  options={departments.map((name) => ({
+                    value: name,
+                    label: unitLabel(name),
+                  }))}
                   onChange={(next) => {
-                    setDoctorId(next === ANY_DOCTOR ? "" : next)
+                    setDepartment(next)
+                    if (
+                      !doctorsIn(doctors.data, next).some(
+                        (d) => String(d.id) === doctorId
+                      )
+                    )
+                      setDoctorId("")
                     setStartsAt("")
                   }}
                 />
               </Field>
-            )}
-          </div>
+              {appointments && (
+                <Field label={t("intake.form.doctorOptional")}>
+                  <OptionSelect
+                    value={doctorId || ANY_DOCTOR}
+                    disabled={!department}
+                    options={[
+                      { value: ANY_DOCTOR, label: t("intake.anyDoctor") },
+                      ...departmentDoctors.map((doctor) => ({
+                        value: String(doctor.id),
+                        label: doctorName(doctor),
+                      })),
+                    ]}
+                    onChange={(next) => {
+                      setDoctorId(next === ANY_DOCTOR ? "" : next)
+                      setStartsAt("")
+                    }}
+                  />
+                </Field>
+              )}
+            </div>
+          )}
 
           {appointments && (
             <>
@@ -340,22 +420,16 @@ export function IntakeFormDialog({
 
           {!appointments && (
             <>
-              {department && (
-                <p className="text-sm font-medium text-primary">
-                  {t(
-                    requiresTriage(department)
-                      ? "triage.wait"
-                      : department === EMERGENCY
-                        ? "triage.emergency"
-                        : "triage.ready"
-                  )}
-                </p>
-              )}
-              {auth?.user.role !== "reception" && (
+              {!emergency && auth?.user.role !== "reception" && (
                 <PriorityPicker urgent={urgent} onChange={setUrgent} />
               )}
-              {urgent && (
-                <Field label={t("queue.reason")} required>
+              {(urgent || emergency) && (
+                <Field
+                  label={t(
+                    emergency ? "intake.form.emergencyReason" : "queue.reason"
+                  )}
+                  required
+                >
                   <Input
                     maxLength={200}
                     value={reason}
@@ -378,15 +452,10 @@ export function IntakeFormDialog({
                       {preview.ahead
                         ? t("queue.preview.ahead", {
                             count: preview.ahead,
-                            department,
+                            department: emergency ? EMERGENCY : t("nav.triage"),
                           })
-                        : t("queue.preview.first", { department })}
-                    </span>
-                    <span className="text-xs text-sidebar-foreground/75">
-                      {preview.minutes === undefined
-                        ? t("queue.preview.noDoctor")
-                        : t("queue.preview.about", {
-                            count: preview.minutes,
+                        : t("queue.preview.first", {
+                            department: emergency ? EMERGENCY : t("nav.triage"),
                           })}
                     </span>
                   </div>
@@ -426,6 +495,89 @@ export function IntakeFormDialog({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** Quick registration: what can be seen of a patient nobody can name. */
+function UnknownPatient({
+  sex,
+  age,
+  onSex,
+  onAge,
+}: {
+  sex: string
+  age: string
+  onSex: (sex: string) => void
+  onAge: (age: string) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-muted-foreground">
+        {t("intake.unknown.hint")}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t("intake.unknown.sex")} required>
+          <OptionSelect
+            value={sex}
+            placeholder={t("patients.gender.select")}
+            options={["Male", "Female"].map((value) => ({
+              value,
+              label: t(`patients.gender.${value}`),
+            }))}
+            onChange={onSex}
+          />
+        </Field>
+        <Field label={t("intake.unknown.age")} required>
+          <Input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={120}
+            value={age}
+            onChange={(event) => onAge(event.target.value)}
+          />
+        </Field>
+      </div>
+    </div>
+  )
+}
+
+/** Two choices side by side, one picked. */
+function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  value: T
+  options: { value: T; label: string }[]
+  onChange: (value: T) => void
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="grid grid-cols-2 gap-0.5 rounded-full bg-muted p-1 ring-1 ring-border"
+    >
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={value === option.value}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            "h-8 rounded-full px-2 text-[13px] font-semibold transition-colors focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none",
+            value === option.value
+              ? "bg-background text-foreground shadow-sm"
+              : "text-muted-foreground hover:bg-background/60"
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -571,7 +723,65 @@ function SlotPicker({
   )
 }
 
-/** Finding the patient: the same search as the Patients list, as you type. */
+/** Sex, age, blood group, unit and phone: what the desk checks to be sure
+ *  it has the right person. */
+export function patientFacts(t: TFunction, patient: Patient) {
+  return [
+    patient.sex &&
+      t(`patients.gender.${patient.sex}`, { defaultValue: patient.sex }),
+    patient.dateOfBirth &&
+      t("roster.age", {
+        count: ageOnDate(patient.dateOfBirth, kigaliDate(new Date())),
+      }),
+    patient.bloodGroup && bloodGroupLabel(patient.bloodGroup),
+    patient.unit,
+    patient.phone,
+  ].filter((fact): fact is string => !!fact)
+}
+
+function pickedFrom(t: TFunction, patient: Patient): PickedPatient {
+  return {
+    id: patient.id,
+    name: fullName(patient),
+    number: patient.number,
+    rank: patient.rank,
+    facts: patientFacts(t, patient),
+  }
+}
+
+/** A patient's initials, name with rank, number and key facts. */
+export function PatientSummary({ patient }: { patient: PickedPatient }) {
+  const initials = patient.name
+    .split(/\s+/)
+    .map((part) => part[0])
+    .slice(0, 2)
+    .join("")
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold">
+        {initials}
+      </span>
+      <div className="min-w-0">
+        <div className="truncate text-sm font-medium">
+          {patient.rank && `${rankLabel(patient.rank)} `}
+          {patient.name}
+          <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">
+            {patientNumber(patient.number)}
+          </span>
+        </div>
+        {!!patient.facts?.length && (
+          <div className="truncate text-xs text-muted-foreground">
+            {patient.facts.join(" · ")}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Finding the patient: the same search as the Patients list, as you type,
+ *  in a dropdown that shows enough about each person to pick the right one.
+ *  Arrow keys move, Enter picks, Escape closes. */
 export function PatientPicker({
   onPick,
 }: {
@@ -579,26 +789,59 @@ export function PatientPicker({
 }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState("")
+  const [open, setOpen] = useState(true)
+  const [active, setActive] = useState(0)
   const query = useDebouncedValue(search.trim())
   const results = useQuery({
     queryKey: ["patients", query],
     queryFn: () => api<Patient[]>(`patients?q=${encodeURIComponent(query)}`),
     enabled: !!query,
   })
+  const rows = results.data?.slice(0, 8) ?? []
+  const pick = (patient: Patient) => onPick(pickedFrom(t, patient))
 
   return (
     <Field label={t("intake.col.patient")} required>
-      <div className="flex flex-col gap-1">
+      <div
+        className="relative"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node))
+            setOpen(false)
+        }}
+      >
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           type="search"
           autoFocus
           autoComplete="off"
+          role="combobox"
+          aria-expanded={open && !!query}
+          className="pl-9"
           placeholder={t("patients.searchPlaceholder")}
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onFocus={() => setOpen(true)}
+          onChange={(event) => {
+            setSearch(event.target.value)
+            setActive(0)
+            setOpen(true)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown")
+              setActive((i) => Math.min(i + 1, rows.length - 1))
+            else if (event.key === "ArrowUp")
+              setActive((i) => Math.max(i - 1, 0))
+            else if (event.key === "Enter" && rows[active]) pick(rows[active])
+            else if (event.key === "Escape" && open) setOpen(false)
+            else return
+            event.preventDefault()
+            event.stopPropagation()
+          }}
         />
-        {!!query && (
-          <div className="max-h-56 overflow-y-auto rounded-xl border text-sm">
+        {open && !!query && (
+          <div
+            role="listbox"
+            className="absolute inset-x-0 top-full z-50 mt-1 max-h-80 overflow-y-auto rounded-2xl bg-popover p-1 text-sm shadow-md ring-1 ring-foreground/10"
+          >
             {results.isPending && (
               <p role="status" className="px-3 py-2 text-muted-foreground">
                 {t("patients.finding")}
@@ -614,23 +857,20 @@ export function PatientPicker({
                 {t("patients.noMatches")}
               </p>
             )}
-            {results.data?.slice(0, 8).map((patient) => (
+            {rows.map((patient, index) => (
               <button
                 key={patient.id}
                 type="button"
-                className="flex w-full items-center justify-between gap-4 px-3 py-2 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
-                onClick={() =>
-                  onPick({
-                    id: patient.id,
-                    name: fullName(patient),
-                    number: patient.number,
-                  })
-                }
+                role="option"
+                aria-selected={index === active}
+                className={cn(
+                  "flex w-full rounded-xl px-2.5 py-2 text-left",
+                  index === active && "bg-muted"
+                )}
+                onMouseEnter={() => setActive(index)}
+                onClick={() => pick(patient)}
               >
-                <span className="font-medium">{fullName(patient)}</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {patientNumber(patient.number)}
-                </span>
+                <PatientSummary patient={pickedFrom(t, patient)} />
               </button>
             ))}
           </div>

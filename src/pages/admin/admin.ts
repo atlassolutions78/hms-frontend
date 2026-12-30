@@ -2,6 +2,7 @@ import { useQuery, type QueryClient } from "@tanstack/react-query"
 import type { TFunction } from "i18next"
 import { api } from "@/lib/hms-api"
 import { fromBackendRole } from "@/lib/auth"
+import type { EquipmentExtra, StoreExtra } from "@/lib/stores"
 import { money } from "@/pages/billing/billing"
 
 type T = TFunction
@@ -13,6 +14,7 @@ export const BACKEND_ROLES = [
   "nurse",
   "lab",
   "pharmacist",
+  "storekeeper",
   "billing",
   "management",
 ] as const
@@ -30,6 +32,7 @@ export const WORKS_IN = [
   "radiology",
   "pharmacy",
   "cashDesk",
+  "stores",
 ] as const
 
 /** Where someone in each role usually works, picked when the role is. */
@@ -40,6 +43,7 @@ export const DEFAULT_WORKS_IN: Record<string, string> = {
   nurse: "medicalWard",
   lab: "laboratory",
   pharmacist: "pharmacy",
+  storekeeper: "stores",
   billing: "cashDesk",
   management: "hospital",
 }
@@ -51,12 +55,14 @@ export const AREAS = [
   "care",
   "diag",
   "pharm",
+  "stores",
   "finance",
   "admin",
   "other",
 ] as const
 
-export type Extra = "labSenior" | "radiologist" | "till"
+export type Extra =
+  "labSenior" | "radiologist" | "till" | StoreExtra | EquipmentExtra
 export type Session = { id: string; device: string; since: string }
 export type Link = { token: string; until: string }
 

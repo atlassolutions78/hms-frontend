@@ -29,6 +29,7 @@ it("keeps the same visit through both worklists, return confirmation, review and
     const { id } = (await post("queue", {
       patientId,
       department: "Emergency Department",
+      urgentReason: "Demo emergency",
     })) as QueueEntry
     const action = (name: string) =>
       post("queue/" + id + "/" + name, { doctorId: 118 })
@@ -97,7 +98,8 @@ it("keeps the same visit through both worklists, return confirmation, review and
     })
     const second = (await post("queue", {
       patientId: direct.id,
-      department: "Physiotherapy & Rehabilitation",
+      department: "Emergency Department",
+      urgentReason: "Test",
     })) as QueueEntry
     await post("queue/" + second.id + "/call", { doctorId: 118 })
     await post("queue/" + second.id + "/start")

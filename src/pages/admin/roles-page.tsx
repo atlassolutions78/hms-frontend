@@ -35,7 +35,7 @@ const NOTES: Record<string, string> = {
   "management|/billing/bills": "managementBills",
   "management|/billing/prices": "readOnly",
   "administrator|/billing/payments": "adminPayments",
-  "lab|/radiology": "labRadiology",
+  "lab|/imaging": "labRadiology",
 }
 const RIGHTS: Record<string, string[]> = {
   administrator: ["anyDiscount", "users"],
@@ -44,6 +44,7 @@ const RIGHTS: Record<string, string[]> = {
   nurse: ["vitals"],
   lab: ["senior", "radiologist"],
   pharmacist: ["stock"],
+  storekeeper: ["stores"],
   billing: ["discounts", "cancel"],
   management: ["approve", "readOnly"],
 }

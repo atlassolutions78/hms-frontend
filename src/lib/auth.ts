@@ -1,4 +1,5 @@
 import { createContext } from "react"
+import type { EquipmentGroup, StoreId } from "@/lib/stores"
 
 /**
  * Staff roles as the frontend knows them. The backend has three so far
@@ -13,6 +14,7 @@ export const ROLES = [
   "nurse",
   "lab",
   "pharmacist",
+  "storekeeper",
   "billing",
   "management",
 ] as const
@@ -29,6 +31,7 @@ const BACKEND_ROLES: Record<string, Role> = {
   nurse: "nurse",
   lab: "lab",
   pharmacist: "pharmacist",
+  storekeeper: "storekeeper",
   billing: "billing",
 }
 
@@ -43,11 +46,27 @@ export type UserType = {
   role?: Role
   /** Set for a doctor: their roster id, for their own OPD day. */
   doctorId?: number
+  /** The stores this person runs (src/lib/stores.ts). */
+  stores?: StoreId[]
+  /** The equipment groups this person manages. */
+  equipment?: EquipmentGroup[]
+  /** Where they work (admin "Works in"), e.g. "laboratory". */
+  worksIn?: string
+  /** A translation key that names the role more exactly, if any. */
+  label?: string
 }
 
 export type AuthContextProps = {
   user: UserType
   logout: () => Promise<void>
+  /** An administrator using the app as someone else. */
+  actingAs: {
+    /** The administrator, while they act as `user`. */
+    realUser?: { id: string; name: string }
+    allowed: boolean
+    start: (userId: string) => Promise<void>
+    stop: () => Promise<void>
+  }
 }
 
 export const AuthContext = createContext<AuthContextProps | null>(null)

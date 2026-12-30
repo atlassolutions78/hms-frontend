@@ -15,6 +15,12 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { api, errorText } from "@/lib/hms-api"
+import {
+  EQUIPMENT_EXTRA,
+  EQUIPMENT_GROUPS,
+  STORE_EXTRA,
+  STORES,
+} from "@/lib/stores"
 import { rankLabel } from "@/lib/roster"
 import { CheckRow, LinkPanel, Radio } from "./account-dialogs"
 import {
@@ -98,6 +104,35 @@ export function RoleExtras({
           label={t("admin.form.radiologist")}
           sub={t("admin.form.radiologistSub")}
         />
+      </div>
+    )
+  if (draft.role === "storekeeper")
+    return (
+      <div className="flex flex-col gap-2.5 rounded-2xl border p-3.5">
+        <span className="text-[13px] font-medium">
+          {t("admin.form.storesTitle")}
+        </span>
+        {STORES.map((store) => (
+          <CheckRow
+            key={store}
+            checked={draft.extras.includes(STORE_EXTRA[store])}
+            onChange={(on) => toggle(STORE_EXTRA[store], on)}
+            label={t(`stores.name.${store}`)}
+            sub={t(`stores.what.${store}`)}
+          />
+        ))}
+        <span className="mt-2 text-[13px] font-medium">
+          {t("admin.form.equipmentTitle")}
+        </span>
+        {EQUIPMENT_GROUPS.map((group) => (
+          <CheckRow
+            key={group}
+            checked={draft.extras.includes(EQUIPMENT_EXTRA[group])}
+            onChange={(on) => toggle(EQUIPMENT_EXTRA[group], on)}
+            label={t(`equip.group.${group}`)}
+            sub={t(`equip.what.${group}`)}
+          />
+        ))}
       </div>
     )
   if (draft.role === "billing")

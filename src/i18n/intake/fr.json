@@ -40,7 +40,7 @@
   "intake.form.pickPatientFirst": "Choisissez d'abord un patient.",
   "intake.form.changePatient": "Choisir un autre patient",
   "intake.form.bookIntro": "Choisissez le patient, le service, un médecin si besoin et une heure libre.",
-  "intake.form.walkInIntro": "Ajoutez à la file un patient arrivé sans rendez-vous.",
+  "intake.form.walkInIntro": "Enregistrez un patient arrivé sans rendez-vous.",
   "intake.appointments.noun": "rendez-vous",
   "intake.appointments.nounPlural": "rendez-vous",
   "intake.status.no-show": "Absent",
@@ -87,5 +87,17 @@
   "intake.status.called": "Appelé",
   "intake.status.investigations": "Examens",
   "intake.status.with-doctor": "Chez le médecin",
-  "intake.status.done": "Vu"
+  "intake.status.done": "Vu",
+  "intake.form.sendTo": "Envoyer vers",
+  "intake.form.route.triage": "Triage",
+  "intake.form.route.emergency": "Urgence",
+  "intake.form.emergencyHint": "Sans triage. Va directement aux urgences en priorité, et tous les médecins de garde le voient.",
+  "intake.form.emergencyReason": "Motif de l’urgence",
+  "intake.unknown.title": "Patient non identifié",
+  "intake.unknown.hint": "Un dossier temporaire est créé. Complétez les informations une fois le patient identifié.",
+  "intake.unknown.sex": "Genre",
+  "intake.unknown.age": "Âge approximatif",
+  "intake.unknown.required": "Indiquez le genre et l'âge approximatif du patient.",
+  "intake.unknown.kind": "Patient",
+  "intake.unknown.registered": "Patient enregistré"
 }

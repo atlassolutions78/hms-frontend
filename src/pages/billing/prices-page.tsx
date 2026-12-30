@@ -20,6 +20,7 @@ import {
   usePrices,
   type PriceItem,
 } from "./billing"
+import { unitLabel } from "@/lib/departments"
 
 const TABS = [
   "consult",
@@ -368,9 +369,11 @@ export function PricesPage() {
                   tab === "ward" &&
                   wards.map((w) => (
                     <tr key={w.id} className="border-t border-border/60">
-                      <td className="px-2 py-2.5 font-medium">{w.name}</td>
+                      <td className="px-2 py-2.5 font-medium">
+                        {unitLabel(w.name)}
+                      </td>
                       <td className="px-2 py-2.5 text-muted-foreground">
-                        {w.where}
+                        {unitLabel(w.where)}
                       </td>
                       <td className="px-2 py-2.5">
                         <input

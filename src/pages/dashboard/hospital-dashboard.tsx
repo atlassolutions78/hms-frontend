@@ -16,13 +16,17 @@ import {
   type Attention,
   type HospitalDashboard,
 } from "./dashboard"
+import { DepartmentCards } from "@/pages/departments/department-cards"
+import { useDepartmentsToday } from "@/pages/departments/departments"
 import { Card, CardLink, Figure, Greeting, Row } from "./parts"
+import { unitLabel } from "@/lib/departments"
 
 /** The whole hospital today: for everyone but a doctor. Links show only
  *  where the role may go. */
 export function HospitalView({ data }: { data: HospitalDashboard }) {
   const { t } = useTranslation()
   const auth = useContext(AuthContext)
+  const departments = useDepartmentsToday()
   if (!auth) return null
   const can = (url: string) => canOpen(auth, url)
   const firstName = auth.user.name.split(" ")[0]
@@ -112,6 +116,21 @@ export function HospitalView({ data }: { data: HospitalDashboard }) {
         )}
       </section>
 
+      <Card
+        title={t("nav.departments")}
+        link={
+          can("/departments") && (
+            <CardLink to="/departments">{t("dash.openDepartments")}</CardLink>
+          )
+        }
+      >
+        <DepartmentCards
+          list={departments.list}
+          canOpenWards={can("/ipd/wards")}
+          linked={can("/departments")}
+        />
+      </Card>
+
       <div className="grid gap-4 lg:grid-cols-3">
         <Week data={data} className="lg:col-span-2" />
         <NeedsAttention items={data.attention} can={can} />
@@ -175,7 +194,7 @@ export function HospitalView({ data }: { data: HospitalDashboard }) {
                         scope="row"
                         className="py-2.5 pr-2 text-left font-medium"
                       >
-                        {q.department}
+                        {unitLabel(q.department)}
                       </th>
                       <td className="px-2 py-2.5 text-right tabular-nums">
                         {q.waiting}
@@ -221,7 +240,7 @@ export function HospitalView({ data }: { data: HospitalDashboard }) {
               return (
                 <div key={w.id} className="flex flex-col gap-1.5">
                   <div className="flex justify-between gap-2 text-sm">
-                    <span className="font-medium">{w.name}</span>
+                    <span className="font-medium">{unitLabel(w.name)}</span>
                     <span
                       className={cn(
                         "text-muted-foreground tabular-nums",
@@ -293,10 +312,6 @@ export function HospitalView({ data }: { data: HospitalDashboard }) {
             <Row
               label={t("dash.pharmacy.givenToday")}
               value={data.pharmacy.givenToday}
-            />
-            <Row
-              label={t("dash.pharmacy.wardRequests")}
-              value={data.pharmacy.wardRequests}
             />
             <Row
               label={t("dash.pharmacy.low")}

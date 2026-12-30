@@ -10,6 +10,7 @@ import frPharmacy from "./pharmacy/fr.json"
 import frQueue from "./queue/fr.json"
 import frSchedules from "./schedules/fr.json"
 import frShared from "./shared/fr.json"
+import frStores from "./stores/fr.json"
 
 // Every fr string, merged from each feature's folder into the one flat
 // `translation` namespace. Loaded on its own, so only the language in use
@@ -27,4 +28,5 @@ export default {
   ...frQueue,
   ...frSchedules,
   ...frShared,
+  ...frStores,
 }

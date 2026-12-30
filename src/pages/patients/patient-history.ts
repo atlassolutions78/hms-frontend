@@ -9,7 +9,7 @@ export type HistoryAppointment = IntakeEntry & { startsAt: string }
 export type HistoryVisit = {
   id: string
   number: number
-  /** "GM-014". */
+  /** "IM-014". */
   ticket: string
   department: string
   priority?: "normal" | "urgent"

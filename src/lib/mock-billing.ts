@@ -824,7 +824,12 @@ export function billingApi(
       if (billView(db, ctx, bill).status === "paid")
         ctx.fail(409, "This bill is paid.")
       const key = String(input.key ?? "")
-      if (!priceKeys(db.medicines.map((m) => m.id)).includes(key))
+      if (
+        !priceKeys(
+          db.medicines.map((m) => m.id),
+          db.departments.map((d) => d.name)
+        ).includes(key)
+      )
         ctx.fail(400, "Pick something from the price list.")
       const qty = Number(input.qty)
       if (!Number.isInteger(qty) || qty < 1 || qty > 100)
@@ -1096,7 +1101,10 @@ export function billingApi(
   // The price list.
   if (parts[1] === "prices" && method === "GET") {
     signedIn(REPORTERS)
-    const keys = priceKeys(db.medicines.map((m) => m.id))
+    const keys = priceKeys(
+      db.medicines.map((m) => m.id),
+      db.departments.map((d) => d.name)
+    )
     const items = keys.map((key) => {
       const [group, id] = splitKey(key)
       const changes = db.priceChanges.filter((c) => c.key === key)
@@ -1140,7 +1148,12 @@ export function billingApi(
   }
   if (parts[1] === "prices" && method === "POST") {
     const staff = signedIn(CASHIERS)
-    const keys = new Set(priceKeys(db.medicines.map((m) => m.id)))
+    const keys = new Set(
+      priceKeys(
+        db.medicines.map((m) => m.id),
+        db.departments.map((d) => d.name)
+      )
+    )
     const changes = (input.changes ?? []) as { key: string; price: number }[]
     for (const c of changes) {
       if (!keys.has(c.key)) ctx.fail(400, "Unknown price.")
@@ -1486,7 +1499,7 @@ export function billingSeed(db: Db, ctx: Ctx) {
     [1, "p5", "mmi", "opd", [["lab", "lab:sugar-random", 1]], "yes"],
     [1, "p12", "mmi", "opd", [["med", "med:amox", 21]], "yes"],
   ]
-  const DEPTS = ["General Medicine", "General Consultation", "Pediatrics"]
+  const DEPTS = ["Internal Medicine", "Surgery", "Pediatrics"]
   const pastBills: BillRecord[] = []
   for (const [
     index,

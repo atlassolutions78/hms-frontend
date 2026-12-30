@@ -34,7 +34,10 @@ export type Prescription = {
 }
 
 export const OUTCOMES = ["home", "follow-up", "refer", "admit"] as const
-export type Outcome = (typeof OUTCOMES)[number]
+/** How only an Emergency Department visit can also end. */
+export const EMERGENCY_OUTCOMES = ["theatre", "transfer", "died"] as const
+export type Outcome =
+  (typeof OUTCOMES)[number] | (typeof EMERGENCY_OUTCOMES)[number]
 
 /** The doctor's record of one visit. */
 export type Consultation = {
@@ -50,6 +53,11 @@ export type Consultation = {
   referTo?: string
   admitWard?: string
   admitReason?: string
+  theatreReason?: string
+  transferTo?: string
+  transferReason?: string
+  deathCause?: string
+  deathAt?: string
 }
 
 /** GET visits/:id: the ticket, the patient and their earlier visits. */

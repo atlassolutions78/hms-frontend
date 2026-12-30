@@ -9,9 +9,10 @@ import { ErrorNote } from "@/components/field"
 import { OptionSelect } from "@/components/option-select"
 import { ProgressBar } from "@/components/progress-bar"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { api, errorText, patientNumber } from "@/lib/hms-api"
-import { expiryLabel, type Form } from "@/lib/medicines"
+import { byRoute, expiryLabel, type Form } from "@/lib/medicines"
 import { usePageTitle } from "@/lib/page-title"
 import { rankLabel } from "@/lib/roster"
 import { cn } from "@/lib/utils"
@@ -29,6 +30,8 @@ import {
   type Rx,
   type RxLine,
 } from "./pharmacy"
+import { useHealth } from "@/lib/health"
+import { unitLabel } from "@/lib/departments"
 
 /** Batches this close to expiry go first, and say so. */
 const SOON_DAYS = 120
@@ -189,7 +192,7 @@ function Prepare({ rx }: { rx: Rx }) {
           : step === "give"
             ? t(ward ? "pharm.toast.sentWard" : "pharm.toast.given", {
                 name: rx.patientName,
-                ward: rx.wardName,
+                ward: unitLabel(rx.wardName),
               })
             : t("pharm.toast.putBack", { name: rx.patientName })
       )
@@ -249,7 +252,7 @@ function Prepare({ rx }: { rx: Rx }) {
           doctorShort(rx.doctorName),
         ]
       : [
-          rx.wardName,
+          unitLabel(rx.wardName),
           rx.bed && t("care.admit.bedN", { n: rx.bed }),
           doctorShort(rx.doctorName),
         ]
@@ -306,9 +309,7 @@ function Prepare({ rx }: { rx: Rx }) {
           <span className="text-xs text-muted-foreground">
             {t("pharm.prepare.allergies")}
           </span>
-          <span className="text-[13px] font-medium">
-            {t("pharm.prepare.noneRecorded")}
-          </span>
+          <RxAllergies patientId={rx.patientId} />
           <span className="text-xs text-[#8a7a45] dark:text-brand-gold">
             {t("pharm.prepare.askAllergies")}
           </span>
@@ -337,19 +338,49 @@ function Prepare({ rx }: { rx: Rx }) {
               {t("pharm.prepare.byExpiry")}
             </span>
           </div>
-          {rx.lines.map((l) =>
-            locked ? (
-              <DoneLine key={l.id} rx={rx} line={l} />
-            ) : (
-              <LineEditor
-                key={l.id}
-                line={l}
-                ward={ward}
-                choice={choices[l.id]}
-                onPick={(o) => pick(l, o)}
-                onChange={(next) => set(l.id, next)}
-              />
-            )
+          {byRoute(rx.lines, (l) => l.form).map(({ route, items }) => (
+            <div key={route} className="flex flex-col gap-1">
+              <h4 className="mt-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                {t(`pharm.route.${route}`)}
+              </h4>
+              {items.map((l) =>
+                locked ? (
+                  <DoneLine key={l.id} rx={rx} line={l} />
+                ) : (
+                  <LineEditor
+                    key={l.id}
+                    line={l}
+                    ward={ward}
+                    choice={choices[l.id]}
+                    onPick={(o) => pick(l, o)}
+                    onChange={(next) => set(l.id, next)}
+                  />
+                )
+              )}
+            </div>
+          ))}
+          {!!rx.outside?.length && (
+            <div className="mt-3 rounded-xl border border-dashed p-4">
+              <h4 className="font-semibold">{t("pharm.prepare.outside")}</h4>
+              <p className="text-sm text-muted-foreground">
+                {t("pharm.prepare.outsideHint")}
+              </p>
+              <ul className="mt-2 space-y-1 text-sm">
+                {rx.outside.map((l, i) => (
+                  <li key={i}>
+                    <span className="font-medium">{l.medicine}</span>
+                    <span className="text-muted-foreground">
+                      {" · "}
+                      {[
+                        l.dose,
+                        l.often,
+                        t("pharm.days", { count: Number(l.days) || 0 }),
+                      ].join(" · ")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </section>
 
@@ -481,7 +512,7 @@ function Prepare({ rx }: { rx: Rx }) {
               <>
                 <span className="text-[13px] text-muted-foreground">
                   {t("pharm.prepare.wardHint", {
-                    ward: rx.wardName,
+                    ward: unitLabel(rx.wardName),
                     bed: rx.bed,
                   })}
                 </span>
@@ -543,11 +574,10 @@ function Tick({
 }) {
   return (
     <label className="flex cursor-pointer items-start gap-2.5 text-[13px]">
-      <input
-        type="checkbox"
+      <Checkbox
+        className="mt-0.5"
         checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 size-4.5 accent-primary"
+        onCheckedChange={(value) => onChange(!!value)}
       />
       {children}
     </label>
@@ -782,4 +812,25 @@ function DoneLine({ rx, line: l }: { rx: Rx; line: RxLine }) {
 
 function escapeHtml(text: string) {
   return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+}
+
+/** The patient's recorded allergies, red when there are any. */
+function RxAllergies({ patientId }: { patientId: string }) {
+  const { t } = useTranslation()
+  const allergies = (useHealth(patientId).data ?? []).filter(
+    (h) => h.kind === "allergy"
+  )
+  if (!allergies.length)
+    return (
+      <span className="text-[13px] font-medium">
+        {t("pharm.prepare.noneRecorded")}
+      </span>
+    )
+  return (
+    <span className="text-[13px] font-semibold text-destructive">
+      {allergies
+        .map((a) => (a.note ? `${a.name} (${a.note})` : a.name))
+        .join(" · ")}
+    </span>
+  )
 }

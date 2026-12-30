@@ -16,14 +16,18 @@ import {
 import { Input } from "@/components/ui/input"
 import { api, errorText } from "@/lib/hms-api"
 import { FORMS, GROUPS, SUPPLY_UNITS } from "@/lib/medicines"
+import type { StoreId } from "@/lib/stores"
 import { REASONS, STOCK_KEYS, useSupplies } from "./pharmacy"
 
 /** "Add a medicine" or "Add an item": a new line on the pharmacy's list. */
 export function AddItemDialog({
   kind,
+  store,
   onClose,
 }: {
   kind: "medicine" | "supply"
+  /** For a supply: the store it is kept in. */
+  store?: StoreId
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -55,7 +59,7 @@ export function AddItemDialog({
               perDose: Number(perDose),
               min: Number(min),
             }
-          : { name, unit, min: Number(min) }
+          : { name, unit, min: Number(min), store }
       )
       for (const key of STOCK_KEYS)
         void queryClient.invalidateQueries({ queryKey: [key] })
@@ -188,11 +192,18 @@ export function AddItemDialog({
   )
 }
 
-/** "Adjust stock" for a ward supply: the count, and why it changed. */
-export function AdjustSupplyDialog({ onClose }: { onClose: () => void }) {
+/** "Adjust stock" for one of a store's items: the count, and why it
+ *  changed. */
+export function AdjustSupplyDialog({
+  store,
+  onClose,
+}: {
+  store: StoreId
+  onClose: () => void
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const supplies = useSupplies()
+  const supplies = useSupplies(store)
   const [itemId, setItemId] = useState("")
   const [counted, setCounted] = useState("")
   const [reason, setReason] = useState<string>(REASONS[0])

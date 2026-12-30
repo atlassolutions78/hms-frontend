@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import type { TFunction } from "i18next"
 import { api } from "@/lib/hms-api"
+import type { DepartmentId, StoreId } from "@/lib/stores"
 import { cn } from "@/lib/utils"
 import { clock, dayOf } from "@/pages/diagnostics/diagnostics"
 import {
@@ -113,6 +114,8 @@ export type Rx = {
   sentAt: string
   status: RxStatus
   lines: RxLine[]
+  /** Prescribed but not stocked here: the patient buys these outside. */
+  outside?: { medicine: string; dose: string; often: string; days: string }[]
   readyAt?: string
   readyBy?: string
   givenAt?: string
@@ -133,6 +136,7 @@ export type Rx = {
 export type SupplyRow = {
   id: string
   name: string
+  store: StoreId
   unit: SupplyUnit
   min: number
   onHand: number
@@ -142,8 +146,11 @@ export type SupplyRow = {
 
 export type SupplyRequest = {
   id: string
+  store: StoreId
+  /** A ward's id, or empty when a department asked. */
   ward: string
-  wardName: string
+  wardName?: string
+  department?: DepartmentId
   by: string
   at: string
   status: "waiting" | "issued" | "declined"
@@ -200,18 +207,21 @@ export function usePrescription(id: string) {
   })
 }
 
-export function useSupplies(enabled = true) {
+/** One store's items, or every store's when no store is given. */
+export function useSupplies(store?: StoreId, enabled = true) {
   return useQuery({
-    queryKey: ["supplies"],
-    queryFn: () => api<SupplyRow[]>("supplies"),
+    queryKey: ["supplies", store ?? "all"],
+    queryFn: () =>
+      api<SupplyRow[]>(store ? `supplies?store=${store}` : "supplies"),
     enabled,
   })
 }
 
-export function useSupplyRequests() {
+/** The wards' requests to one store. */
+export function useSupplyRequests(store: StoreId) {
   return useQuery({
-    queryKey: ["supply-requests"],
-    queryFn: () => api<SupplyRequest[]>("supply-requests"),
+    queryKey: ["supply-requests", store],
+    queryFn: () => api<SupplyRequest[]>(`supply-requests?store=${store}`),
     refetchInterval: 30_000,
   })
 }
@@ -229,6 +239,7 @@ export const STOCK_KEYS = [
   "prescriptions",
   "supplies",
   "supply-requests",
+  "stores",
   "deliveries",
   "visit",
   "stay",

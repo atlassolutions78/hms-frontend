@@ -1,5 +1,6 @@
 import { Suspense, useContext } from "react"
 import { Outlet } from "react-router"
+import { ActAsBanner, ActAsPicker } from "@/components/act-as"
 import { AppSidebar } from "@/components/app-sidebar"
 import { AuthProvider } from "@/components/auth-provider"
 import { HeaderUserMenu } from "@/components/header-user-menu"
@@ -43,12 +44,14 @@ export function AppLayout() {
           <SidebarProvider>
             <AppSidebar />
             <SidebarInset className="page-layout">
+              <ActAsBanner />
               <header className="mb-6 flex h-16 shrink-0 items-center justify-between gap-2 border-b bg-card text-card-foreground transition-[width,height] ease-linear group-has-[[data-collapsible=icon]]/sidebar-wrapper:h-12">
                 <div className="page-gutter flex items-center gap-2">
                   <SidebarTrigger className="-ml-1" />
                   <HeaderTitle />
                 </div>
                 <div className="page-gutter flex items-center gap-2">
+                  <ActAsPicker />
                   <LanguageSwitcher />
                   <HeaderUserMenu />
                   <NotificationBell />
